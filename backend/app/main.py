@@ -1,0 +1,45 @@
+from contextlib import asynccontextmanager
+from os import environ
+
+from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from . import auth, programs
+from .db import database_engine
+from .security import LoginLimiter
+
+
+def create_app():
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        app.state.engine = database_engine()
+        try:
+            yield
+        finally:
+            app.state.engine.dispose()
+
+    app = FastAPI(
+        title="Portal académico", version="1.0.0", lifespan=lifespan,
+        docs_url="/api/v1/docs", openapi_url="/api/v1/openapi.json", redoc_url=None,
+    )
+    app.state.origin = environ.get("APP_ORIGIN", "http://localhost:5173").rstrip("/")
+    app.state.cookie_secure = environ.get("COOKIE_SECURE", "true").lower() != "false"
+    app.state.login_limiter = LoginLimiter()
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Revisa los datos ingresados.", "fields": [
+                {"field": ".".join(map(str, error["loc"])), "message": error["msg"]}
+                for error in exc.errors()
+            ]},
+        )
+
+    app.include_router(auth.router, prefix="/api/v1")
+    app.include_router(programs.router, prefix="/api/v1")
+    return app
+
+
+app = create_app()

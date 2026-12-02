@@ -1,42 +1,57 @@
-# Frontend — Gestión de cursos preparatorios de maestría
+# Sistema de gestión de cursos preparatorios de maestría
 
-Interfaz React para coordinador, tutor, postulante y administrador. Este repositorio contiene únicamente el frontend. No incluye servidor, reglas de backend ni conexión a SQL Server.
+El portal usa React y Vite. El modo conectado de esta entrega ofrece inicio y cierre de sesión, perfil y registro de programas mediante FastAPI y SQL Server. El modo de demostración conserva las vistas de coordinador, tutor, postulante y administrador con datos ficticios.
 
 ## Requisitos
 
-- Node.js 20.19+ o 22.12+
-- npm
+- Node.js 20.19+ o 22.12+ y npm.
+- Python 3.12, SQL Server y ODBC Driver 18 for SQL Server para el modo conectado.
+- Dos terminales en VS Code, abiertas en la raíz del repositorio.
 
-## Ejecutar en desarrollo
+## Ejecutar en modo conectado
 
-```bash
-npm install
-npm run dev
+### Terminal 1 · API y base de datos
+
+Crea una base vacía para el portal. Este ejemplo de Windows usa SQL Server Express local y autenticación integrada. Ejecuta el comando una vez con un usuario autorizado para crear bases:
+
+```powershell
+sqlcmd -S '.\SQLEXPRESS' -E -C -b -Q "CREATE DATABASE [portal_academico]"
 ```
 
-Abre la dirección que Vite muestra (normalmente http://localhost:5173). El selector de rol cambia entre vistas de demostración; no autentica usuarios.
+Configura y ejecuta la API:
 
-## Generar archivos para publicar
-
-```bash
-npm run build
-npm run preview
+```powershell
+cd backend
+python -m venv .venv
+Copy-Item .env.example .env
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.venv\Scripts\python.exe -m alembic upgrade head
+.venv\Scripts\python.exe -m app.create_user --email coordinador@example.com --name "Coordinación de prueba" --role coordinador
+.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-## Integración futura con FastAPI
+El comando de creación solicita la contraseña de forma interactiva. Puedes repetir `--role` para asignar varios roles. Coordinación y administración pueden consultar y crear programas. Tutor y postulante pueden iniciar sesión y consultar su perfil. La documentación interactiva está en `http://localhost:5173/api/v1/docs`. Para solicitudes POST o DELETE desde un cliente de API, envía el encabezado `Origin` con el valor de `APP_ORIGIN`.
 
-El frontend usa datos de demostración. `src/services/apiClient.js` centraliza la llamada HTTP y la configuración `VITE_API_BASE_URL`; el cliente todavía no se usa para persistir pantallas ni se conecta a una API existente. Al integrar FastAPI, sustituye las fuentes mock por servicios por módulo, define los contratos JSON con el backend y aplica autenticación/permisos desde la API. El navegador no debe conectarse directamente a SQL Server.
+### Terminal 2 · Interfaz
 
-Copia `.env.example` a `.env.local` y ajusta `VITE_API_BASE_URL` cuando exista el servidor. Las variables `VITE_*` son públicas; nunca coloques secretos en ellas.
+```powershell
+npm ci
+$env:VITE_USE_BACKEND = "true"
+npm run dev -- --host localhost --port 5173 --strictPort
+```
 
-## Comportamientos locales
+Abre `http://localhost:5173`, inicia sesión con la cuenta creada y registra un programa. Al recargar, se recuperan la sesión y los programas desde la API. Vite reenvía `/api/v1` a `http://127.0.0.1:8000` en desarrollo.
 
-- Navegación entre todas las vistas principales de los cuatro roles.
-- Búsqueda global con el botón de búsqueda o `Ctrl+K`.
-- Filtros y búsqueda en listados.
-- Formularios de demostración en diálogos nativos, avisos de confirmación, preferencias y acciones rápidas.
-- Los archivos seleccionados solo se muestran localmente y no se suben a ningún servidor.
-- Exportaciones demo generan un CSV local a partir de los datos visibles.
+## Pruebas
 
-Los nombres, personas, fechas y métricas son ficticios.
-# Sistema-Gestion-Cursos
+Desde `backend/`, ejecuta `.venv\Scripts\python.exe -m pytest -q`. Las pruebas aplican la migración sobre SQLite temporal por defecto. Para probar también el dialecto SQL Server, asigna a `PORTAL_TEST_DATABASE_URL` la URL de una **base exclusiva de pruebas**. Las pruebas aplican migraciones e insertan cuentas y programas ficticios. Usa una base separada de cualquier ambiente compartido.
+
+Desde la raíz, ejecuta `npm run build` para compilar la interfaz. Para compilar sin tocar el directorio `dist/` ya versionado, usa `npm run build -- --outDir backend/.venv/frontend-build`.
+
+## Modo de demostración
+
+En una terminal nueva, ejecuta `npm ci` y luego `npm run dev`. Con `VITE_USE_BACKEND=false`, el selector de perfiles y las acciones de demostración funcionan con los datos incluidos en el frontend.
+
+## Configuración de despliegue
+
+Sirve el frontend y `/api/v1` bajo el mismo origen HTTPS, compila con `VITE_USE_BACKEND=true` y configura `APP_ORIGIN` con ese origen exacto. Deja `COOKIE_SECURE=true`. Ajusta `DATABASE_URL` para el servidor correspondiente y mantén las credenciales en variables privadas del backend. La opción `TrustServerCertificate=yes` y la cookie sin HTTPS del ejemplo corresponden al entorno local. Configura un límite de intentos en el proxy al desplegar con múltiples procesos, ya que el límite incluido se aplica por proceso.
