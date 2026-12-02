@@ -1,0 +1,248 @@
+from datetime import date, datetime, timedelta, timezone
+from typing import Annotated, Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field, StringConstraints
+from sqlalchemy import and_, select, true, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .models import User, UserRole
+from .security import current_user, db_session, require_origin, user_roles
+from .whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotNotice, PilotSection
+
+router = APIRouter(prefix="/whatsapp/pilot", tags=["WhatsApp local"])
+mutating = [Depends(require_origin)]
+
+
+def pilot_today() -> date:
+    return datetime.now(timezone(timedelta(hours=-5))).date()
+
+
+def require_staff(user: User = Depends(current_user), db: Session = Depends(db_session)):
+    if not {"coordinador", "administrador"}.intersection(user_roles(db, user.id)):
+        raise HTTPException(403, "Esta acción requiere coordinación o administración.")
+
+
+def eligible_recipients(db: Session):
+    return db.execute(
+        select(PilotActivity, PilotEnrollment.user_id)
+        .join(PilotEnrollment, PilotEnrollment.section_id == PilotActivity.section_id)
+        .join(PilotContact, PilotContact.user_id == PilotEnrollment.user_id)
+        .join(User, User.id == PilotEnrollment.user_id)
+        .join(UserRole, and_(UserRole.user_id == User.id, UserRole.role == "postulante"))
+        .outerjoin(PilotNotice, and_(
+            PilotNotice.user_id == PilotEnrollment.user_id,
+            PilotNotice.activity_id == PilotActivity.id,
+        ))
+        .where(PilotActivity.reminder_on <= pilot_today(), PilotActivity.due_on >= pilot_today(),
+               PilotContact.opted_in == true(), User.active == true(), PilotNotice.id.is_(None))
+    ).all()
+
+
+def enqueue_reminders(db: Session) -> int:
+    queued = 0
+    for activity, user_id in eligible_recipients(db):
+        try:
+            with db.begin_nested():
+                db.add(PilotNotice(
+                    activity_id=activity.id, user_id=user_id, status="pendiente",
+                    body=f"Recordatorio: «{activity.title}» vence el {activity.due_on:%d/%m/%Y}. Revisa el portal académico.",
+                ))
+                db.flush()
+        except IntegrityError:
+            if db.scalar(select(PilotNotice.id).where(
+                PilotNotice.activity_id == activity.id, PilotNotice.user_id == user_id
+            )) is None:
+                raise
+        else:
+            queued += 1
+    db.commit()
+    return queued
+
+
+def simulate_dispatch(db: Session) -> int:
+    pending = db.execute(
+        select(PilotNotice.id, PilotContact.opted_in, User.active, UserRole.user_id, PilotEnrollment.user_id)
+        .join(User, User.id == PilotNotice.user_id)
+        .outerjoin(PilotContact, PilotContact.user_id == User.id)
+        .join(PilotActivity, PilotActivity.id == PilotNotice.activity_id)
+        .outerjoin(PilotEnrollment, and_(PilotEnrollment.user_id == User.id,
+                                        PilotEnrollment.section_id == PilotActivity.section_id))
+        .outerjoin(UserRole, and_(UserRole.user_id == User.id, UserRole.role == "postulante"))
+        .where(PilotNotice.status == "pendiente")
+    ).all()
+    sent = 0
+    for notice_id, opted_in, active, student_role, enrolled in pending:
+        eligible = bool(opted_in and active and student_role is not None and enrolled is not None)
+        result = db.execute(update(PilotNotice).where(
+            PilotNotice.id == notice_id, PilotNotice.status == "pendiente"
+        ).values(
+            status="enviado_simulado" if eligible else "cancelado",
+            provider_id=f"local-{uuid4().hex}" if eligible else None,
+        ))
+        if eligible:
+            sent += result.rowcount
+    db.commit()
+    return sent
+
+
+class Invite(BaseModel):
+    url: Annotated[str, StringConstraints(
+        max_length=255, pattern=r"^https://chat\.whatsapp\.com/[A-Za-z0-9_-]{12,64}$"
+    )]
+
+
+class AssistantInput(BaseModel):
+    option: Literal["pendientes", "plazos", "tutor", "ayuda"]
+
+
+class Consent(BaseModel):
+    enabled: bool
+
+
+class Delivery(BaseModel):
+    status: Literal["entregado_simulado", "fallido_simulado"]
+
+
+class NoticeView(BaseModel):
+    id: int
+    activity_id: int
+    body: str
+    status: str
+    provider_id: str | None
+
+
+def student_sections(db: Session, user_id: int):
+    return (
+        select(PilotSection)
+        .join(PilotEnrollment, PilotEnrollment.section_id == PilotSection.id)
+        .where(PilotEnrollment.user_id == user_id)
+        .order_by(PilotSection.subject, PilotSection.section, PilotSection.id)
+    )
+
+
+@router.get("/mode", dependencies=[Depends(current_user)])
+def mode(request: Request):
+    cloud = request.app.state.whatsapp_cloud
+    return {"mode": "cloud" if cloud else "simulation",
+            "expires_at": cloud.expires_at if cloud else None}
+
+
+@router.get("/me/groups")
+def my_groups(user: User = Depends(current_user), db: Session = Depends(db_session)):
+    return [
+        {"subject": section.subject, "section": section.section,
+         "term": section.term, "invite_url": section.invite_url}
+        for section in db.scalars(student_sections(db, user.id))
+    ]
+
+
+@router.get("/sections", dependencies=[Depends(require_staff)])
+def sections(db: Session = Depends(db_session)):
+    return [
+        {"id": section.id, "subject": section.subject, "section": section.section,
+         "term": section.term, "invite_url": section.invite_url}
+        for section in db.scalars(select(PilotSection).order_by(PilotSection.id))
+    ]
+
+
+@router.put("/sections/{section_id}/invite", dependencies=[*mutating, Depends(require_staff)])
+def save_invite(section_id: int, data: Invite, db: Session = Depends(db_session)):
+    section = db.get(PilotSection, section_id)
+    if not section:
+        raise HTTPException(404, "Materia o paralelo no disponible.")
+    section.invite_url = data.url
+    db.commit()
+    return {"invite_url": data.url}
+
+
+def student_contact(db: Session, user: User) -> PilotContact:
+    contact = db.get(PilotContact, user.id)
+    if not contact or "postulante" not in user_roles(db, user.id):
+        raise HTTPException(404, "Esta cuenta no tiene un número vinculado en el piloto.")
+    return contact
+
+
+@router.get("/me/consent")
+def get_consent(user: User = Depends(current_user), db: Session = Depends(db_session)):
+    return {"enabled": student_contact(db, user).opted_in}
+
+
+@router.put("/me/consent", dependencies=mutating)
+def save_consent(data: Consent, user: User = Depends(current_user), db: Session = Depends(db_session)):
+    student_contact(db, user).opted_in = data.enabled
+    db.commit()
+    return {"enabled": data.enabled}
+
+
+@router.post("/me/assistant", dependencies=mutating)
+def assistant(
+    data: AssistantInput, user: User = Depends(current_user), db: Session = Depends(db_session),
+):
+    student_contact(db, user)
+    return {"reply": assistant_reply(db, user.id, data.option)}
+
+
+def assistant_reply(db: Session, linked_user_id: int, option: str) -> str:
+    if option == "ayuda":
+        reply = "Elige Pendientes, Plazos o Tutor. Si necesitas ayuda adicional, contacta a coordinación desde el portal."
+    elif option == "tutor":
+        reply = "\n".join(
+            f"{s.subject} ({s.section}): {s.tutor}." for s in db.scalars(student_sections(db, linked_user_id))
+        ) or "Todavía no tienes un tutor asignado. Contacta a coordinación desde el portal."
+    else:
+        activities = (
+            select(PilotActivity, PilotSection.subject)
+            .join(PilotSection, PilotSection.id == PilotActivity.section_id)
+            .join(PilotEnrollment, PilotEnrollment.section_id == PilotSection.id)
+            .where(PilotEnrollment.user_id == linked_user_id, PilotActivity.due_on >= pilot_today())
+            .order_by(PilotActivity.due_on, PilotActivity.id)
+            .limit(10)
+        )
+        rows = db.execute(activities).all()
+        lines = [
+            f"{subject}: {activity.title}"
+            + (f" · {activity.due_on:%d/%m/%Y}" if option == "plazos" else "")
+            for activity, subject in rows
+        ]
+        reply = "\n".join(lines) or "No tienes actividades próximas en el piloto."
+    return reply
+
+
+@router.get("/me/notices", response_model=list[NoticeView])
+def my_notices(user: User = Depends(current_user), db: Session = Depends(db_session)):
+    return list(db.scalars(select(PilotNotice).where(PilotNotice.user_id == user.id)
+                           .order_by(PilotNotice.id.desc()).limit(50)))
+
+
+@router.get("/notices", dependencies=[Depends(require_staff)], response_model=list[NoticeView])
+def notices(db: Session = Depends(db_session)):
+    return list(db.scalars(select(PilotNotice).order_by(PilotNotice.id.desc()).limit(50)))
+
+
+@router.post("/reminders/run", dependencies=[*mutating, Depends(require_staff)])
+def run_reminders(request: Request, db: Session = Depends(db_session)):
+    cloud = request.app.state.whatsapp_cloud
+    if cloud:
+        from .whatsapp_cloud import dispatch
+
+        cloud.require_active()
+        return {"queued": enqueue_reminders(db), "sent": dispatch(db, cloud), "mode": "cloud"}
+    return {"queued": enqueue_reminders(db), "sent": simulate_dispatch(db), "mode": "simulation"}
+
+
+@router.patch("/notices/{notice_id}/delivery", dependencies=[*mutating, Depends(require_staff)])
+def update_delivery(notice_id: int, data: Delivery, request: Request, db: Session = Depends(db_session)):
+    if request.app.state.whatsapp_cloud:
+        raise HTTPException(409, "En modo Cloud los estados llegan desde Meta.")
+    result = db.execute(update(PilotNotice).where(
+        PilotNotice.id == notice_id,
+        PilotNotice.status.in_(("enviado_simulado", data.status)),
+    ).values(status=data.status))
+    if not result.rowcount:
+        notice = db.get(PilotNotice, notice_id)
+        raise HTTPException(409 if notice else 404, "No se puede aplicar ese estado al aviso.")
+    db.commit()
+    return {"status": data.status}

@@ -1,7 +1,7 @@
 from alembic import context
 
 from app.db import Base, database_engine
-from app import models  # Register the mapped tables.
+from app import models, whatsapp_models  # Register the mapped tables.
 
 
 engine = database_engine()

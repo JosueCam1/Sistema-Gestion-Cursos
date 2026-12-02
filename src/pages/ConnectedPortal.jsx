@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { GraduationCap } from "lucide-react";
 import { portalApi } from "../services/portalApi.js";
+import { WhatsAppPilot } from "./WhatsAppPilot.jsx";
 import { ConnectedPrograms } from "./coordinator/ConnectedPrograms.jsx";
 
 const roleLabels = {
@@ -107,7 +108,9 @@ export function ConnectedPortal() {
       {error && <p role="alert">{error}</p>}
       {canManagePrograms ? (
         <ConnectedPrograms onSessionExpired={expireSession} />
-      ) : <p>Sesión iniciada. Tus módulos académicos estarán disponibles en una próxima entrega.</p>}
+      ) : <p>Sesión iniciada.</p>}
+      {import.meta.env.VITE_WHATSAPP_PILOT === "true" &&
+        (canManagePrograms || profile.roles.includes("postulante")) && <WhatsAppPilot staff={canManagePrograms} />}
     </main>
   );
 }

@@ -55,3 +55,7 @@ En una terminal nueva, ejecuta `npm ci` y luego `npm run dev`. Con `VITE_USE_BAC
 ## Configuración de despliegue
 
 Sirve el frontend y `/api/v1` bajo el mismo origen HTTPS, compila con `VITE_USE_BACKEND=true` y configura `APP_ORIGIN` con ese origen exacto. Deja `COOKIE_SECURE=true`. Ajusta `DATABASE_URL` para el servidor correspondiente y mantén las credenciales en variables privadas del backend. La opción `TrustServerCertificate=yes` y la cookie sin HTTPS del ejemplo corresponden al entorno local. Configura un límite de intentos en el proxy al desplegar con múltiples procesos, ya que el límite incluido se aplica por proceso.
+
+## Piloto de WhatsApp
+
+Consulta [WhatsApp](backend/WHATSAPP.md) para probar avisos, el asistente y las invitaciones con datos ficticios, o activar Cloud API con números autorizados durante 30 días.
