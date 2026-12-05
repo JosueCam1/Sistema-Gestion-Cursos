@@ -40,3 +40,5 @@ Copia `.env.example` a `.env.local` y ajusta `VITE_API_BASE_URL` cuando exista e
 
 Los nombres, personas, fechas y métricas son ficticios.
 # Sistema-Gestion-Cursos
+
+👍
