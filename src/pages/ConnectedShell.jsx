@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { Avatar, cx } from "../components/ui.jsx";
 import { Screen, Section, SidePanel } from "../components/board/BoardPrimitives.jsx";
+import { ConnectedOverview } from "./ConnectedOverview.jsx";
 import { AcademicWorkspace } from "./AcademicWorkspace.jsx";
 import { ConnectedPrograms } from "./coordinator/ConnectedPrograms.jsx";
 import { WhatsAppPilot } from "./WhatsAppPilot.jsx";
@@ -125,12 +126,8 @@ export function ConnectedShell({ profile, busy, error, onLogout, onSessionExpire
               <button className="button button-light" type="button" onClick={() => navigate("perfil")}>Ver perfil</button>
             </div>
           </SidePanel>}>
-          {allowedPage === "inicio" ? <Section marker="01" title={`Bienvenido/a, ${profile.name}`}>
-            <div className="connected-shortcuts">
-              {menu.slice(1, 5).map(([id, label, Icon]) => <button key={id} type="button"
-                className="button button-light" onClick={() => navigate(id)}><Icon size={16} />{label}</button>)}
-            </div>
-          </Section> :
+          {allowedPage === "inicio" ? <ConnectedOverview key={role} role={role}
+            onNavigate={navigate} onSessionExpired={onSessionExpired} /> :
           allowedPage === "perfil" ? <Section marker="01" title="Datos de tu cuenta">
             <dl><dt>Nombre</dt><dd>{profile.name}</dd><dt>Correo</dt><dd>{profile.email}</dd>
               <dt>Roles de la cuenta</dt><dd>{available.map((key) => titles[key]).join(", ")}</dd></dl>
