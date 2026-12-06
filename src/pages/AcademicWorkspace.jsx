@@ -1,3 +1,4 @@
+import { usePortalToast } from "../components/ui/PortalToasts.jsx";
 import { PortalLoading } from "../components/ui/PortalLoading.jsx";
 import { PortalFilePicker, materialTypes } from "../components/ui/PortalFilePicker.jsx";
 import { usePortalLanguage } from "../services/portalLanguage.jsx";
@@ -78,6 +79,7 @@ function ItemEditor({ item, topics, onSave }) {
 
 export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
   const { locale, t } = usePortalLanguage();
+  const toast = usePortalToast();
   const admin = profile.roles.includes("administrador");
   const teacher = profile.roles.includes("profesor");
   const staff = admin || teacher;
@@ -93,7 +95,6 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
   const [detail, setDetail] = useState(null);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [category, setCategory] = useState("");
   const [teacherFilter, setTeacherFilter] = useState("");
@@ -149,16 +150,14 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
   useEffect(() => {
     setDetail(null);
     setError("");
-    setMessage("");
   }, [activePage]);
 
   async function act(action, success = "Cambios guardados.") {
     setBusy(true);
     setError("");
-    setMessage("");
     try {
       await action();
-      setMessage(success);
+      toast(success);
       setRevision((value) => value + 1);
       return true;
     } catch (failure) {
@@ -189,7 +188,6 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
     setPage(next);
     setDetail(null);
     setError("");
-    setMessage("");
   }
 
   function chooseCourse(value) {
@@ -236,7 +234,6 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
     <section className="academic-content">
       {!activePage && <h2>{t(menus.find(([key]) => key === page)?.[1])}</h2>}
       {error && <p role="alert">{error}</p>}
-      {message && <p role="status">{t(message)}</p>}
       {loadingContent && <PortalLoading />}
       <fieldset disabled={busy || loadingContent} aria-busy={loadingContent} hidden={loadingContent} className="academic-fields">
         {["cursos", "personas", "envio", ...(staff ? ["calendario"] : [])].includes(page) &&

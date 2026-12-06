@@ -1,3 +1,4 @@
+import { usePortalToast } from "../components/ui/PortalToasts.jsx";
 import { useState } from "react";
 import { Globe2, ShieldCheck } from "lucide-react";
 import { Avatar } from "../components/ui.jsx";
@@ -16,6 +17,7 @@ export function ProfileAvatar({ profile, initials, size = "small" }) {
 }
 
 export function ConnectedProfile({ profile, initials, roles, onProfileChange, onSessionExpired }) {
+  const toast = usePortalToast();
   const [result, setResult] = useState(null);
   const [waiting, setWaiting] = useState("");
   const [language, setLanguage] = useState(profile.locale || "es");
@@ -29,7 +31,7 @@ export function ConnectedProfile({ profile, initials, roles, onProfileChange, on
     setResult(null);
     try {
       onProfileChange(await request());
-      setResult({ area, ...success });
+      toast(success);
       return true;
     } catch (failure) {
       if (failure.status === 401) onSessionExpired();

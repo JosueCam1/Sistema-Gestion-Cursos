@@ -1,6 +1,8 @@
 import { createContext, useContext, useMemo } from "react";
 
 const en = {
+  "Confirmaciones recientes": "Recent confirmations",
+  "Cerrar confirmación": "Dismiss confirmation",
   "Elegir archivo": "Choose file",
   "o arrástralo aquí": "or drag it here",
   "Selecciona un solo archivo.": "Select only one file.",

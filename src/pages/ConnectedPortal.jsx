@@ -1,3 +1,4 @@
+import { PortalToasts } from "../components/ui/PortalToasts.jsx";
 import { PortalLanguage } from "../services/portalLanguage.jsx";
 import { useCallback, useEffect, useState } from "react";
 import { AuthScreen } from "./AuthScreen.jsx";
@@ -64,6 +65,6 @@ export function ConnectedPortal() {
 
   if (!profile) return <AuthScreen connected onLogin={login} busy={busy} error={error} />;
 
-  return <PortalLanguage locale={locale}><ConnectedShell profile={profile} busy={busy} error={error}
-    onLogout={logout} onProfileChange={setProfile} onSessionExpired={expireSession} /></PortalLanguage>;
+  return <PortalLanguage locale={locale}><PortalToasts key={profile.id}><ConnectedShell profile={profile} busy={busy} error={error}
+    onLogout={logout} onProfileChange={setProfile} onSessionExpired={expireSession} /></PortalToasts></PortalLanguage>;
 }
