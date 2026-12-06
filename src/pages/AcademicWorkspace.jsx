@@ -1,3 +1,4 @@
+import { PortalFilePicker, materialTypes } from "../components/ui/PortalFilePicker.jsx";
 import { usePortalLanguage } from "../services/portalLanguage.jsx";
 import { useEffect, useState } from "react";
 import { apiRequest } from "../services/apiClient.js";
@@ -158,6 +159,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
       await action();
       setMessage(success);
       setRevision((value) => value + 1);
+      return true;
     } catch (failure) {
       if (failure.status === 401) onSessionExpired();
       else setError(failure.message);
@@ -397,19 +399,10 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
           </>}
           {canEditItem && <>
             <details><summary>{t("Adjuntar material")}</summary>
-              <form className="academic-form" onSubmit={(event) => {
-                event.preventDefault();
-                const file = new FormData(event.currentTarget).get("attachment");
-                if (!file?.size) return;
+              <MaterialUpload disabled={busy || loadingContent} onSave={(file) =>
                 act(() => apiRequest(`/academic/items/${selectedItem.id}/file?filename=${encodeURIComponent(file.name)}`, {
                   method: "PUT", headers: { "Content-Type": file.type }, body: file,
-                }));
-              }}>
-                <label className="field"><span>{t("Archivo PDF, PNG o JPEG (máximo 8 MB)")}</span>
-                  <input name="attachment" type="file" accept="application/pdf,image/png,image/jpeg" required />
-                </label>
-                <button type="submit" className="button button-light">{t("Guardar archivo")}</button>
-              </form>
+                }), "Archivo guardado.")} />
             </details>
             <details><summary>{t("Editar o suspender")}</summary>
               <ItemEditor item={selectedItem} topics={items.filter((item) => item.section_id === selectedItem.section_id && item.kind === "tema")}
@@ -431,6 +424,19 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
       </fieldset>
     </section>
   </div>;
+}
+
+function MaterialUpload({ disabled, onSave }) {
+  const { t } = usePortalLanguage();
+  const [file, setFile] = useState(null);
+  return <form className="academic-form" onSubmit={async (event) => {
+    event.preventDefault();
+    if (file && !disabled && await onSave(file)) setFile(null);
+  }}>
+    <PortalFilePicker file={file} onChange={setFile} types={materialTypes} maxMiB={8}
+      disabled={disabled} help={t("Archivo PDF, PNG o JPEG (máximo 8 MB)")} />
+    <button type="submit" className="button button-light" disabled={!file || disabled}>{t("Guardar archivo")}</button>
+  </form>;
 }
 
 function AccountForm({ account, onSave }) {

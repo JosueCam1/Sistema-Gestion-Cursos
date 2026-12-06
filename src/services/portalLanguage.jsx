@@ -1,6 +1,16 @@
 import { createContext, useContext, useMemo } from "react";
 
 const en = {
+  "Elegir archivo": "Choose file",
+  "o arrástralo aquí": "or drag it here",
+  "Selecciona un solo archivo.": "Select only one file.",
+  "El archivo está vacío.": "The file is empty.",
+  "El archivo supera el tamaño permitido.": "The file exceeds the size limit.",
+  "El formato del archivo no es compatible.": "The file type is not supported.",
+  "El nombre del archivo no es válido.": "The file name is invalid.",
+  "Vista previa del archivo": "File preview",
+  "Quitar archivo seleccionado": "Remove selected file",
+  "Archivo guardado.": "File saved.",
   "No se pudo cargar el resumen.": "Could not load the overview.",
   "Resumen": "Overview",
   "Programas": "Programs",

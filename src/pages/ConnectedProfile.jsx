@@ -1,11 +1,10 @@
 import { useState } from "react";
-import { Camera, Globe2, ShieldCheck } from "lucide-react";
+import { Globe2, ShieldCheck } from "lucide-react";
 import { Avatar } from "../components/ui.jsx";
 import { Section } from "../components/board/BoardPrimitives.jsx";
 import { avatarUrl, portalApi } from "../services/portalApi.js";
 
-const imageTypes = ["image/jpeg", "image/png", "image/webp"];
-const maxSize = 2 * 1024 * 1024;
+import { PortalFilePicker, photoTypes } from "../components/ui/PortalFilePicker.jsx";
 
 export function ProfileAvatar({ profile, initials, size = "small" }) {
   const [broken, setBroken] = useState(null);
@@ -21,7 +20,6 @@ export function ConnectedProfile({ profile, initials, roles, onProfileChange, on
   const [waiting, setWaiting] = useState("");
   const [language, setLanguage] = useState(profile.locale || "es");
   const [photo, setPhoto] = useState(null);
-  const [fileKey, setFileKey] = useState(0);
   const admin = profile.roles.includes("administrador");
   const tr = (es, en) => profile.locale === "en" ? en : es;
 
@@ -60,21 +58,6 @@ export function ConnectedProfile({ profile, initials, roles, onProfileChange, on
     }), { es: "Nombre y correo actualizados.", en: "Name and email updated." });
   }
 
-  function choosePhoto(event) {
-    setResult(null);
-    setPhoto(null);
-    const file = event.target.files?.[0];
-    if (!file) return;
-    if (!imageTypes.includes(file.type) || file.size > maxSize || !file.size) {
-      setResult({ area: "photo", error: true,
-        es: "Elige una foto JPG, PNG o WebP de hasta 2 MB.",
-        en: "Choose a JPG, PNG or WebP photo up to 2 MB." });
-      setFileKey((n) => n + 1);
-      return;
-    }
-    setPhoto(file);
-  }
-
   return <div className="connected-profile">
     <Section marker="01" title={tr("Datos de la cuenta", "Account details")}>
       <p className="profile-help">{admin
@@ -104,19 +87,19 @@ export function ConnectedProfile({ profile, initials, roles, onProfileChange, on
           event.preventDefault();
           if (photo && await save("photo", () => portalApi.uploadAvatar(photo),
             { es: "Foto actualizada.", en: "Photo updated." })) {
-            setPhoto(null); setFileKey((n) => n + 1);
+            setPhoto(null);
           }
         }}>
-          <label className="field"><span><Camera size={16} aria-hidden="true" /> {tr("Elegir foto", "Choose photo")}</span>
-            <input key={fileKey} type="file" accept={imageTypes.join(",")} onChange={choosePhoto} /></label>
-          <small className="profile-help">{tr("JPG, PNG o WebP · hasta 2 MB.", "JPG, PNG or WebP · up to 2 MB.")}</small>
+          <PortalFilePicker file={photo} types={photoTypes} maxMiB={2} disabled={Boolean(waiting)}
+            onChange={(file) => { setPhoto(file); setResult(null); }}
+            help={tr("JPG, PNG o WebP · hasta 2 MB.", "JPG, PNG or WebP · up to 2 MB.")} />
           <div className="profile-actions">
             <button type="submit" className="button button-primary" disabled={Boolean(waiting) || !photo}>
               {tr("Guardar foto", "Save photo")}</button>
             {profile.avatar_version && <button type="button" className="button button-light" disabled={Boolean(waiting)}
               onClick={async () => {
                 if (await save("photo", portalApi.removeAvatar, { es: "Foto eliminada.", en: "Photo removed." })) {
-                  setPhoto(null); setFileKey((n) => n + 1);
+                  setPhoto(null);
                 }
               }}>{tr("Quitar foto", "Remove photo")}</button>}
           </div>
