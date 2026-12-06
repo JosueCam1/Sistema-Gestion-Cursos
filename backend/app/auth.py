@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from .models import LoginSession, User, UserPreferences
 from .security import (
@@ -176,7 +177,7 @@ async def set_avatar(request: Request, response: Response, user: User = Depends(
         if len(data) + len(chunk) > MAX_AVATAR_BYTES:
             raise HTTPException(413, "La foto debe pesar como máximo 2 MB.")
         data.extend(chunk)
-    avatar = safe_avatar(bytes(data), expected)
+    avatar = await run_in_threadpool(safe_avatar, bytes(data), expected)
     settings = preferences_for(db, user.id)
     settings.avatar, settings.avatar_version = avatar, uuid4().hex
     commit_profile(db)

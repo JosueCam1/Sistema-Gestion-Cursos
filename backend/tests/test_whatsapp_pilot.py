@@ -152,6 +152,9 @@ def test_cloud_request_delivery_reply_and_opt_out(client_factory, monkeypatch):
         })
         assert challenge.text == "123"
         assert client.post(BASE + "/webhook", content=b"{}").status_code == 403
+        # An oversized event is declined before processing by the webhook.
+        oversized = client.post(BASE + "/webhook", content=(b" " * 65536 for _ in range(17)))
+        assert oversized.status_code == 413
         assert client.post(PILOT + "/reminders/run").json()["sent"] == 1
         assert client.post(PILOT + "/reminders/run").json()["sent"] == 0
         url, headers, payload = outbound[0]

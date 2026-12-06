@@ -19,13 +19,26 @@ def create_app():
         finally:
             app.state.engine.dispose()
 
+    docs_enabled = environ.get("API_DOCS_ENABLED", "false").lower() == "true"
     app = FastAPI(
         title="Portal académico", version="1.0.0", lifespan=lifespan,
-        docs_url="/api/v1/docs", openapi_url="/api/v1/openapi.json", redoc_url=None,
+        docs_url="/api/v1/docs" if docs_enabled else None,
+        openapi_url="/api/v1/openapi.json" if docs_enabled else None,
+        swagger_ui_oauth2_redirect_url=None, redoc_url=None,
     )
     app.state.origin = environ.get("APP_ORIGIN", "http://localhost:5173").rstrip("/")
     app.state.cookie_secure = environ.get("COOKIE_SECURE", "true").lower() != "false"
     app.state.login_limiter = LoginLimiter()
+
+    @app.middleware("http")
+    async def protect_api_responses(request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/api/v1/"):
+            response.headers.setdefault("Cache-Control", "private, no-store")
+            response.headers.setdefault("X-Content-Type-Options", "nosniff")
+            response.headers.setdefault("X-Frame-Options", "DENY")
+            response.headers.setdefault("Referrer-Policy", "no-referrer")
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):

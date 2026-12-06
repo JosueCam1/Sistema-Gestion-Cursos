@@ -30,7 +30,7 @@ Copy-Item .env.example .env
 .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-El comando de creación solicita la contraseña de forma interactiva. Puedes repetir `--role` para asignar varios roles. La cuenta administradora puede crear programas, cursos y usuarios. Profesores y estudiantes acceden a los cursos que les asigna administración. La documentación interactiva está en `http://localhost:5173/api/v1/docs`. Para solicitudes que cambian datos desde un cliente de API, envía el encabezado `Origin` con el valor de `APP_ORIGIN`.
+El comando de creación solicita la contraseña de forma interactiva. Puedes repetir `--role` para asignar varios roles. La cuenta administradora puede crear programas, cursos y usuarios. Profesores y estudiantes acceden a los cursos que les asigna administración. Para ver la documentación interactiva en desarrollo, habilita `API_DOCS_ENABLED=true` en el proceso del backend y abre `http://localhost:5173/api/v1/docs`. Se deshabilita por defecto. Para solicitudes que cambian datos desde un cliente de API, envía el encabezado `Origin` con el valor de `APP_ORIGIN`.
 
 ### Terminal 2 · Interfaz
 
@@ -73,7 +73,7 @@ En una terminal nueva, ejecuta `npm ci` y luego `npm run dev`. Con `VITE_USE_BAC
 
 ## Configuración de despliegue
 
-Sirve el frontend y `/api/v1` bajo el mismo origen HTTPS, compila con `VITE_USE_BACKEND=true` y configura `APP_ORIGIN` con ese origen exacto. Deja `COOKIE_SECURE=true`. Ajusta `DATABASE_URL` para el servidor correspondiente y mantén las credenciales en variables privadas del backend. La opción `TrustServerCertificate=yes` y la cookie sin HTTPS del ejemplo corresponden al entorno local. Configura un límite de intentos en el proxy al desplegar con múltiples procesos, ya que el límite incluido se aplica por proceso.
+Sirve el frontend y `/api/v1` bajo el mismo origen HTTPS, compila con `VITE_USE_BACKEND=true` y configura `APP_ORIGIN` con ese origen exacto. Deja `COOKIE_SECURE=true`. Ajusta `DATABASE_URL` para el servidor correspondiente y mantén las credenciales en variables privadas del backend. La opción `TrustServerCertificate=yes` y la cookie sin HTTPS del ejemplo corresponden al entorno local. Configura en el proxy un límite de cuerpo (8 MiB para archivos y un límite menor para JSON), cabeceras de protección también para el frontend y un límite de intentos al desplegar con múltiples procesos, ya que el límite incluido se aplica por proceso.
 
 ## Piloto de WhatsApp
 

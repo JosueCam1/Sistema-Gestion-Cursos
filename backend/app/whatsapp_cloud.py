@@ -249,7 +249,12 @@ def handle_events(db: Session, cloud: CloudSettings, payload: dict):
 async def webhook(request: Request, db: Session = Depends(db_session)):
     cloud = request.app.state.whatsapp_cloud
     cloud.require_active()
-    body = await request.body()
+    # Enforce the limit on received bytes, not on a client-supplied header.
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 1024 * 1024:
+            raise HTTPException(413, "El evento de WhatsApp supera el tamaño admitido.")
+        body.extend(chunk)
     expected = "sha256=" + hmac.digest(cloud.app_secret.encode(), body, "sha256").hex()
     signature = request.headers.get("x-hub-signature-256", "")
     if not hmac.compare_digest(signature.encode(), expected.encode()):

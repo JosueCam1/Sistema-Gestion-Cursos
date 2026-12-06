@@ -22,8 +22,8 @@ def pilot_today() -> date:
 
 
 def require_staff(user: User = Depends(current_user), db: Session = Depends(db_session)):
-    if not {"administrador", "administrador"}.intersection(user_roles(db, user.id)):
-        raise HTTPException(403, "Esta acción requiere coordinación o administración.")
+    if "administrador" not in user_roles(db, user.id):
+        raise HTTPException(403, "Esta acción requiere el rol de administrador.")
 
 
 def eligible_recipients(db: Session):

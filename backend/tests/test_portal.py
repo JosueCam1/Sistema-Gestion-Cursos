@@ -171,3 +171,20 @@ def test_admin_can_edit_own_identity_and_other_profiles(portal):
     })
     assert edited.status_code == 200 and edited.json()["name"] == "Docente de prueba"
     assert login(client, new_email).json()["name"] == "Administración de prueba"
+
+
+def test_api_protects_authenticated_and_unauthenticated_responses(portal, monkeypatch):
+    client, _, accounts, _ = portal
+    assert client.get("/api/v1/docs").status_code == 404
+    assert client.get("/api/v1/openapi.json").status_code == 404
+    assert login(client, accounts["administrador"][1]).status_code == 200
+    for response in (client.get("/api/v1/academic/users"), client.get("/api/v1/no-existe")):
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["x-frame-options"] == "DENY"
+        assert response.headers["referrer-policy"] == "no-referrer"
+
+    monkeypatch.setenv("API_DOCS_ENABLED", "true")
+    with TestClient(main.create_app(), base_url=ORIGIN) as local:
+        assert local.get("/api/v1/docs").status_code == 200
+        assert local.get("/api/v1/openapi.json").status_code == 200
