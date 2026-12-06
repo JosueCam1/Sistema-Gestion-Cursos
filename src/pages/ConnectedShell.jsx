@@ -1,3 +1,4 @@
+import { usePortalLanguage } from "../services/portalLanguage.jsx";
 import { useEffect, useState } from "react";
 import {
   Bell, BookOpen, CalendarDays, ClipboardList, GraduationCap,
@@ -57,6 +58,7 @@ const subtitles = {
 };
 
 export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange, onSessionExpired }) {
+  const { locale, t } = usePortalLanguage();
   const available = Object.keys(links).filter((role) => profile.roles.includes(role));
   const [page, setPage] = useState("inicio");
   const [mobileNav, setMobileNav] = useState(false);
@@ -65,7 +67,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
   const role = available[0];
   const menu = (links[role] ?? []).filter(([id]) => id !== "canales" || channelsEnabled);
   const allowedPage = menu.some(([id]) => id === page) || page === "perfil" ? page : "inicio";
-  const title = menu.find(([id]) => id === allowedPage)?.[1] ?? "Mi perfil";
+  const title = t(menu.find(([id]) => id === allowedPage)?.[1] ?? "Mi perfil");
   const initials = profile.name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
   const canManage = role === "administrador";
 
@@ -87,61 +89,61 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
   }
 
   if (!role) return <main className="connected-portal">
-    <h1>Portal académico</h1><p>Tu cuenta no tiene un rol asignado para este portal.</p>
-    <button className="button button-light" type="button" onClick={onLogout}>Cerrar sesión</button>
+    <h1>{t("Portal académico")}</h1><p>{t("Tu cuenta no tiene un rol asignado para este portal.")}</p>
+    <button className="button button-light" type="button" onClick={onLogout}>{t("Cerrar sesión")}</button>
   </main>;
 
   return <div className="app-shell reference-board-view connected-board">
-    <a className="skip-link" href="#main-content">Saltar al contenido</a>
+    <a className="skip-link" href="#main-content">{t("Saltar al contenido")}</a>
     <aside className={cx("sidebar", mobileNav && "sidebar-open")}>
-      <div className="brand-lockup"><span className="brand-mark" aria-label="Portal de maestrías">PM</span></div>
-      <div className="sidebar-context"><span className="context-dot" /> PORTAL ACADÉMICO</div>
+      <div className="brand-lockup"><span className="brand-mark" aria-label={t("Portal de maestrías")}>PM</span></div>
+      <div className="sidebar-context"><span className="context-dot" /> {t("PORTAL ACADÉMICO")}</div>
       <button type="button" className="reference-user-mark reference-user-profile-button"
-        aria-label={`Abrir perfil de ${profile.name}`} onClick={() => navigate("perfil")}><ProfileAvatar profile={profile} initials={initials} /></button>
-      <nav aria-label="Navegación principal" className="side-nav">
+        aria-label={t("Abre el perfil de") + " " + profile.name} onClick={() => navigate("perfil")}><ProfileAvatar profile={profile} initials={initials} /></button>
+      <nav aria-label={t("Navegación principal")} className="side-nav">
         {menu.map(([id, label, Icon]) => <button key={id} type="button"
           className={cx("nav-link", allowedPage === id && "active")}
-          aria-current={allowedPage === id ? "page" : undefined} title={label}
+          aria-current={allowedPage === id ? "page" : undefined} title={t(label)}
           onClick={() => navigate(id)}>
           <span className="nav-icon"><Icon size={18} strokeWidth={1.9} /></span>
-          <span className="nav-label">{label}</span>
+          <span className="nav-label">{t(label)}</span>
         </button>)}
       </nav>
       <div className="sidebar-bottom"><div className="side-user">
         <ProfileAvatar profile={profile} initials={initials} />
-        <div><strong>{profile.name}</strong><span>{titles[role]}</span></div>
-        <button type="button" className="icon-button subtle" aria-label="Cerrar sesión"
+        <div><strong>{profile.name}</strong><span>{t(titles[role])}</span></div>
+        <button type="button" className="icon-button subtle" aria-label={t("Cerrar sesión")}
           disabled={busy} onClick={onLogout}><LogOut size={16} /></button>
       </div></div>
     </aside>
-    {mobileNav && <button type="button" className="sidebar-backdrop" aria-label="Cerrar menú"
+    {mobileNav && <button type="button" className="sidebar-backdrop" aria-label={t("Cerrar menú")}
       onClick={() => setMobileNav(false)} />}
     <div className="workspace">
       <header className="topbar">
-        <button type="button" className="mobile-menu icon-button" aria-label="Abrir menú"
+        <button type="button" className="mobile-menu icon-button" aria-label={t("Abrir menú")}
           onClick={() => setMobileNav(true)}><Menu size={20} /></button>
         <div className="top-actions">
           <button type="button" className="global-search" onClick={() => setSearchOpen(true)}>
-            <Search size={16} /><span>Buscar secciones del portal</span><kbd>Ctrl K</kbd>
+            <Search size={16} /><span>{t("Buscar secciones del portal")}</span><kbd>Ctrl K</kbd>
           </button>
-          <button type="button" className="icon-button" aria-label="Ver avisos"
+          <button type="button" className="icon-button" aria-label={t("Ver avisos")}
             onClick={() => navigate("avisos")}><Bell size={18} /></button>
-          <span className="reference-convocation">{titles[role]}</span>
+          <span className="reference-convocation">{t(titles[role])}</span>
         </div>
       </header>
       <main id="main-content" className="main-content">
         {error && <p role="alert">{error}</p>}
-        <Screen title={title} subtitle={allowedPage === "inicio" ? intro[role] : subtitles[allowedPage]}
-          aside={<SidePanel title="Mi cuenta" subtitle={titles[role]}>
+        <Screen title={title} subtitle={t(allowedPage === "inicio" ? intro[role] : subtitles[allowedPage])}
+          aside={<SidePanel title={t("Mi cuenta")} subtitle={t(titles[role])}>
             <div className="connected-board-pad"><strong>{profile.name}</strong>
               <p>{profile.email}</p>
-              <button className="button button-light" type="button" onClick={() => navigate("perfil")}>Ver perfil</button>
+              <button className="button button-light" type="button" onClick={() => navigate("perfil")}>{t("Ver perfil")}</button>
             </div>
           </SidePanel>}>
           {allowedPage === "inicio" ? <ConnectedOverview key={role} role={role}
             onNavigate={navigate} onSessionExpired={onSessionExpired} /> :
           allowedPage === "perfil" ? <ConnectedProfile key={profile.id} profile={profile} initials={initials}
-            roles={available.map((key) => titles[key])} onProfileChange={onProfileChange}
+            roles={available.map((key) => t(titles[key]))} onProfileChange={onProfileChange}
             onSessionExpired={onSessionExpired} /> :
           allowedPage === "programas" ? <div className="connected-board-pad"><ConnectedPrograms onSessionExpired={onSessionExpired} /></div> :
           allowedPage === "canales" ? <div className="connected-board-pad"><WhatsAppPilot staff={canManage} /></div> :
@@ -152,6 +154,6 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
       </main>
     </div>
     <GlobalSearchDialog connected open={searchOpen} onClose={() => setSearchOpen(false)} onNavigate={navigate}
-      items={menu.map(([route, label]) => ({ route, title: label, detail: subtitles[route] ?? intro[role], kind: "Secciones" }))} />
+      items={menu.map(([route, label]) => ({ route, title: t(label), detail: t(subtitles[route] ?? intro[role]), kind: "Secciones" }))} />
   </div>;
 }

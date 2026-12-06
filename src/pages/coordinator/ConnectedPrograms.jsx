@@ -1,9 +1,11 @@
+import { usePortalLanguage } from "../../services/portalLanguage.jsx";
 import { useEffect, useState } from "react";
 import { portalApi } from "../../services/portalApi.js";
 
 const pageSize = 25;
 
 export function ConnectedPrograms({ onSessionExpired }) {
+  const { locale, t } = usePortalLanguage();
   const [page, setPage] = useState(0);
   const [listing, setListing] = useState(null);
   const [refresh, setRefresh] = useState(0);
@@ -49,11 +51,11 @@ export function ConnectedPrograms({ onSessionExpired }) {
 
   return (
     <section aria-labelledby="programs-heading">
-      <h2 id="programs-heading">Programas de maestría</h2>
+      <h2 id="programs-heading">{t("Programas de maestría")}</h2>
       <div className="connected-programs">
         <div className="card" aria-busy={loading}>
-          {loading && <p role="status">Cargando programas…</p>}
-          {listError && <p role="alert">{listError} <button type="button" onClick={() => setRefresh((value) => value + 1)}>Reintentar</button></p>}
+          {loading && <p role="status">{t("Cargando programas…")}</p>}
+          {listError && <p role="alert">{listError} <button type="button" onClick={() => setRefresh((value) => value + 1)}>{t("Reintentar")}</button></p>}
           {!loading && !listError && listing && (
             <>
               {listing.items.length ? (
@@ -61,30 +63,30 @@ export function ConnectedPrograms({ onSessionExpired }) {
                   {listing.items.map((program) => (
                     <li key={program.id}>
                       <strong>{program.name}</strong>
-                      <span>{program.code} · {program.active ? "Activo" : "Inactivo"}</span>
+                      <span>{program.code} · {program.active ? t("Activo") : t("Inactivo")}</span>
                       {program.description && <p>{program.description}</p>}
                     </li>
                   ))}
                 </ul>
-              ) : <p>Aún no hay programas.</p>}
+              ) : <p>{t("Aún no hay programas.")}</p>}
               {listing.total > pageSize && (
-                <nav className="connected-pagination" aria-label="Páginas de programas">
-                  <button className="button button-light" type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>Anterior</button>
-                  <span>Página {page + 1} de {Math.ceil(listing.total / pageSize)}</span>
-                  <button className="button button-light" type="button" disabled={(page + 1) * pageSize >= listing.total} onClick={() => setPage(page + 1)}>Siguiente</button>
+                <nav className="connected-pagination" aria-label={t("Páginas de programas")}>
+                  <button className="button button-light" type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>{t("Anterior")}</button>
+                  <span>{t("Página")} {page + 1} {t("de")} {Math.ceil(listing.total / pageSize)}</span>
+                  <button className="button button-light" type="button" disabled={(page + 1) * pageSize >= listing.total} onClick={() => setPage(page + 1)}>{t("Siguiente")}</button>
                 </nav>
               )}
             </>
           )}
         </div>
         <form className="card auth-form" onSubmit={save}>
-          <h3>Nuevo programa</h3>
-          <label className="field"><span>Código</span><input name="code" maxLength={32} placeholder="Ej. M-DATOS" required /></label>
-          <label className="field"><span>Nombre</span><input name="name" maxLength={160} required /></label>
-          <label className="field"><span>Descripción</span><textarea name="description" maxLength={1000} rows={4} /></label>
+          <h3>{t("Nuevo programa")}</h3>
+          <label className="field"><span>{t("Código")}</span><input name="code" maxLength={32} placeholder="Ej. M-DATOS" required /></label>
+          <label className="field"><span>{t("Nombre")}</span><input name="name" maxLength={160} required /></label>
+          <label className="field"><span>{t("Descripción")}</span><textarea name="description" maxLength={1000} rows={4} /></label>
           {saveError && <p role="alert">{saveError}</p>}
           {notice && <p role="status">{notice}</p>}
-          <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Guardando…" : "Guardar programa"}</button>
+          <button className="button button-primary" type="submit" disabled={saving}>{saving ? t("Guardando…") : t("Guardar programa")}</button>
         </form>
       </div>
     </section>

@@ -1,3 +1,4 @@
+import { PortalLanguage } from "../services/portalLanguage.jsx";
 import { useCallback, useEffect, useState } from "react";
 import { AuthScreen } from "./AuthScreen.jsx";
 import { portalApi } from "../services/portalApi.js";
@@ -9,6 +10,12 @@ export function ConnectedPortal() {
   const [sessionReady, setSessionReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const locale = profile?.locale ?? "es";
+  useEffect(() => {
+    const previous = document.documentElement.lang;
+    document.documentElement.lang = locale;
+    return () => { document.documentElement.lang = previous; };
+  }, [locale]);
 
   useEffect(() => {
     let active = true;
@@ -57,6 +64,6 @@ export function ConnectedPortal() {
 
   if (!profile) return <AuthScreen connected onLogin={login} busy={busy} error={error} />;
 
-  return <ConnectedShell profile={profile} busy={busy} error={error}
-    onLogout={logout} onProfileChange={setProfile} onSessionExpired={expireSession} />;
+  return <PortalLanguage locale={locale}><ConnectedShell profile={profile} busy={busy} error={error}
+    onLogout={logout} onProfileChange={setProfile} onSessionExpired={expireSession} /></PortalLanguage>;
 }

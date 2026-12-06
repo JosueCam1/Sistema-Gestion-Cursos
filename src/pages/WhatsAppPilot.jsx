@@ -1,3 +1,4 @@
+import { usePortalLanguage } from "../services/portalLanguage.jsx";
 import { AcademicEmail } from "./AcademicEmail.jsx";
 import { useEffect, useState } from "react";
 import { whatsappPilotRequest as request } from "../services/whatsappPilotApi.js";
@@ -18,19 +19,20 @@ const statusLabels = {
 };
 
 function Notices({ notices, onDelivery }) {
+  const { locale, t } = usePortalLanguage();
   return (
-    <section className="card" aria-label="Avisos">
-      <h3>Avisos</h3>
-      {notices.length === 0 ? <p>Sin avisos.</p> : (
+    <section className="card" aria-label={t("Avisos")}>
+      <h3>{t("Avisos")}</h3>
+      {notices.length === 0 ? <p>{t("Sin avisos.")}</p> : (
         <ul className="connected-program-list">
           {notices.map((notice) => (
             <li key={notice.id}>
               <span>{notice.body}</span>
-              <strong>{statusLabels[notice.status]}</strong>
+              <strong>{t(statusLabels[notice.status])}</strong>
               {onDelivery && notice.status === "enviado_simulado" && (
                 <div className="whatsapp-pilot-actions">
-                  <button type="button" className="button button-light" onClick={() => onDelivery(notice.id, "entregado_simulado")}>Simular entrega</button>
-                  <button type="button" className="button button-light" onClick={() => onDelivery(notice.id, "fallido_simulado")}>Simular fallo</button>
+                  <button type="button" className="button button-light" onClick={() => onDelivery(notice.id, "entregado_simulado")}>{t("Simular entrega")}</button>
+                  <button type="button" className="button button-light" onClick={() => onDelivery(notice.id, "fallido_simulado")}>{t("Simular fallo")}</button>
                 </div>
               )}
             </li>
@@ -42,6 +44,7 @@ function Notices({ notices, onDelivery }) {
 }
 
 export function WhatsAppPilot({ staff }) {
+  const { locale, t } = usePortalLanguage();
   const [mode, setMode] = useState(null);
   const [sections, setSections] = useState([]);
   const [notices, setNotices] = useState([]);
@@ -100,18 +103,18 @@ export function WhatsAppPilot({ staff }) {
 
   return (
     <section className="whatsapp-pilot" aria-labelledby="whatsapp-pilot-heading">
-      <h2 id="whatsapp-pilot-heading">WhatsApp · piloto local</h2>
-      {mode?.mode === "simulation" && <p>Los mensajes y estados de entrega se simulan en esta base de pruebas.</p>}
-      {mode?.mode === "cloud" && <p>Ventana de Cloud API hasta {new Date(mode.expires_at).toLocaleString("es-EC")}. El chat de esta pantalla es una vista de prueba.</p>}
+      <h2 id="whatsapp-pilot-heading">{t("WhatsApp · piloto local")}</h2>
+      {mode?.mode === "simulation" && <p>{t("Los mensajes y estados de entrega se simulan en esta base de pruebas.")}</p>}
+      {mode?.mode === "cloud" && <p>Ventana de Cloud API hasta {new Date(mode.expires_at).toLocaleString(locale === "en" ? "en-US" : "es-EC")}. El chat de esta pantalla es una vista de prueba.</p>}
       {error && <p role="alert">{error}</p>}
-      {feedback && <p role="status">{feedback}</p>}
+      {feedback && <p role="status">{t(feedback)}</p>}
       <fieldset className="whatsapp-pilot-tools" disabled={busy || !mode}>
         {staff ? (
           <button type="button" className="button button-primary" onClick={() => act(async () => {
             const { queued, sent, mode: transport } = await request("/reminders/run", "POST");
             await refreshNotices();
             setFeedback(`Avisos nuevos: ${queued}. ${transport === "cloud" ? "Aceptados por Meta" : "Envíos simulados"}: ${sent}.`);
-          })}>Ejecutar recordatorios</button>
+          })}>{t("Ejecutar recordatorios")}</button>
         ) : (
           <>
             {consent !== null && (
@@ -128,17 +131,17 @@ export function WhatsAppPilot({ staff }) {
                       throw error;
                     }
                   });
-                }} /> Recibir avisos por WhatsApp
+                }} /> {t("Recibir avisos por WhatsApp")}
               </label>
             )}
-            {consent === null ? <p>Tu cuenta aún no tiene un número de prueba vinculado.</p> : (
-              <section aria-label="Asistente académico">
-                <h3>Asistente académico</h3>
+            {consent === null ? <p>{t("Tu cuenta aún no tiene un número de prueba vinculado.")}</p> : (
+              <section aria-label={t("Asistente académico")}>
+                <h3>{t("Asistente académico")}</h3>
                 <div className="whatsapp-pilot-actions">
                   {Object.entries({ pendientes: "Pendientes", plazos: "Plazos", tutor: "Tutor", ayuda: "Ayuda" }).map(([option, label]) => (
                     <button key={option} type="button" className="button button-light" onClick={() => act(async () => {
                       setReply((await request("/me/assistant", "POST", { option })).reply);
-                    })}>{label}</button>
+                    })}>{t(label)}</button>
                   ))}
                 </div>
                 {reply && <p className="whatsapp-pilot-reply" role="status">{reply}</p>}
@@ -146,9 +149,9 @@ export function WhatsAppPilot({ staff }) {
             )}
           </>
         )}
-        <section className="card" aria-label="Grupos por materia">
-          <h3>Grupos por materia</h3>
-          {sections.length === 0 ? <p>Sin materias asignadas.</p> : (
+        <section className="card" aria-label={t("Grupos por materia")}>
+          <h3>{t("Grupos por materia")}</h3>
+          {sections.length === 0 ? <p>{t("Sin materias asignadas.")}</p> : (
             <ul className="connected-program-list">
               {sections.map((section) => (
                 <li key={section.id ?? JSON.stringify([section.subject, section.section, section.term])}>
@@ -156,20 +159,20 @@ export function WhatsAppPilot({ staff }) {
                   {staff ? (
                     <form className="whatsapp-pilot-actions" onSubmit={(event) => saveInvite(event, section.id)}>
                       <label className="field">
-                        <span>Enlace de invitación</span>
+                        <span>{t("Enlace de invitación")}</span>
                         <input name="url" type="url" defaultValue={section.invite_url ?? ""} maxLength={255} required />
                       </label>
-                      <button className="button button-light" type="submit">Guardar enlace</button>
+                      <button className="button button-light" type="submit">{t("Guardar enlace")}</button>
                     </form>
                   ) : section.invite_url ? (
-                    <a href={section.invite_url} target="_blank" rel="noreferrer">Abrir invitación en WhatsApp</a>
-                  ) : <span>Invitación pendiente.</span>}
+                    <a href={section.invite_url} target="_blank" rel="noreferrer">{t("Abrir invitación en WhatsApp")}</a>
+                  ) : <span>{t("Invitación pendiente.")}</span>}
                 </li>
               ))}
             </ul>
           )}
         </section>
-        <button type="button" className="button button-light" onClick={() => act(refreshNotices)}>Actualizar avisos</button>
+        <button type="button" className="button button-light" onClick={() => act(refreshNotices)}>{t("Actualizar avisos")}</button>
         <Notices notices={notices} onDelivery={staff && mode?.mode === "simulation" ? (id, status) => act(async () => {
           await request(`/notices/${id}/delivery`, "PATCH", { status });
           await refreshNotices();

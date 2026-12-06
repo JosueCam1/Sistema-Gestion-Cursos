@@ -1,9 +1,11 @@
+import { usePortalLanguage } from "../services/portalLanguage.jsx";
 import { useEffect, useState } from "react";
 import { apiRequest } from "../services/apiClient.js";
 
 const endpoint = "/notifications/email";
 
 export function AcademicEmail({ sections, onProcessed }) {
+  const { locale, t } = usePortalLanguage();
   const [mode, setMode] = useState(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -72,16 +74,16 @@ export function AcademicEmail({ sections, onProcessed }) {
   if (!mode && !error) return null;
   return (
     <section className="card" aria-labelledby="academic-email-heading">
-      <h3 id="academic-email-heading">Notificaciones por correo</h3>
-      {mode === "simulation" && <p>Modo de prueba. Los correos se registran como simulados.</p>}
+      <h3 id="academic-email-heading">{t("Notificaciones por correo")}</h3>
+      {mode === "simulation" && <p>{t("Modo de prueba. Los correos se registran como simulados.")}</p>}
       {error && <p role="alert">{error}</p>}
       {feedback && <p role="status">{feedback}</p>}
       {mode && (
         <fieldset disabled={busy} className="whatsapp-pilot-tools">
           <form className="whatsapp-pilot-tools" onSubmit={publish}>
-            <label className="field">Materia y paralelo
+            <label className="field">{t("Materia y paralelo")}
               <select name="section_id" required defaultValue="">
-                <option value="" disabled>Selecciona un paralelo</option>
+                <option value="" disabled>{t("Selecciona un paralelo")}</option>
                 {sections.map((section) => (
                   <option key={section.id} value={section.id}>
                     {section.subject} · {section.section} · {section.term}
@@ -89,21 +91,21 @@ export function AcademicEmail({ sections, onProcessed }) {
                 ))}
               </select>
             </label>
-            <label className="field">Tipo de aviso
+            <label className="field">{t("Tipo de aviso")}
               <select name="category">
-                <option>Asignación</option>
-                <option>Anuncio</option>
-                <option>Aviso académico</option>
+                <option value="Asignación">{t("Asignación")}</option>
+                <option value="Anuncio">{t("Anuncio")}</option>
+                <option value="Aviso académico">{t("Aviso académico")}</option>
               </select>
             </label>
-            <label className="field">Asunto<input name="title" maxLength={140} required /></label>
-            <label className="field">Mensaje<textarea name="message" maxLength={2000} required /></label>
+            <label className="field">{t("Asunto")}<input name="title" maxLength={140} required /></label>
+            <label className="field">{t("Mensaje")}<textarea name="message" maxLength={2000} required /></label>
             <button type="submit" className="button button-primary" disabled={!sections.length}>
-              Encolar correo
+              {t("Encolar correo")}
             </button>
           </form>
           <button type="button" className="button button-light" onClick={() => act(processQueue)}>
-            Procesar recordatorios de ambos canales
+            {t("Procesar recordatorios de ambos canales")}
           </button>
         </fieldset>
       )}

@@ -1,3 +1,4 @@
+import { usePortalLanguage } from "../services/portalLanguage.jsx";
 import { useEffect, useState } from "react";
 import { MetricCard } from "../components/coordinator/MetricCard.jsx";
 import { Section } from "../components/board/BoardPrimitives.jsx";
@@ -5,11 +6,12 @@ import { apiRequest } from "../services/apiClient.js";
 import { portalApi } from "../services/portalApi.js";
 
 const assessments = new Set(["tarea", "actividad", "cuestionario", "examen", "evaluacion"]);
-const format = new Intl.DateTimeFormat("es-EC", {
+const formatter = (locale) => new Intl.DateTimeFormat(locale === "en" ? "en-US" : "es-EC", {
   dateStyle: "medium", timeStyle: "short", timeZone: "America/Guayaquil",
 });
 
 export function ConnectedOverview({ role, onNavigate, onSessionExpired }) {
+  const { locale, t } = usePortalLanguage();
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -37,8 +39,8 @@ export function ConnectedOverview({ role, onNavigate, onSessionExpired }) {
     return () => controller.abort();
   }, [role, onSessionExpired]);
 
-  if (error) return <Section marker="01" title="Resumen"><p role="alert">{error}</p></Section>;
-  if (!data) return <Section marker="01" title="Resumen"><p role="status">Cargando tus datos…</p></Section>;
+  if (error) return <Section marker="01" title={t("Resumen")}><p role="alert">{error}</p></Section>;
+  if (!data) return <Section marker="01" title={t("Resumen")}><p role="status">{t("Cargando tus datos…")}</p></Section>;
   const { sections, notices, users, catalog, items } = data;
   const now = Date.now() / 1000;
   const next = items.filter((item) => item.starts_at && item.starts_at >= now)
@@ -61,19 +63,19 @@ export function ConnectedOverview({ role, onNavigate, onSessionExpired }) {
     ["Avisos recibidos", notices.length, "avisos"],
   ];
   return <>
-    <Section marker="01" title="Resumen general" hint="Datos del portal">
+    <Section marker="01" title={t("Resumen general")} hint={t("Datos del portal")}>
       <div className="reference-stats connected-stats">
-        {stats.map(([label, value, route]) => <MetricCard key={label} label={label} value={value}
+        {stats.map(([label, value, route]) => <MetricCard key={label} label={t(label)} value={value}
           tone="neutral" onClick={() => onNavigate(route)} />)}
       </div>
     </Section>
-    {role !== "administrador" && <Section marker="02" title={role === "profesor" ? "Próximas actividades" : "Próximas fechas"}>
+    {role !== "administrador" && <Section marker="02" title={role === "profesor" ? t("Próximas actividades") : t("Próximas fechas")}>
       {next.length ? <ul className="connected-overview-list">
         {next.map((item) => <li key={item.id}><strong>{item.title}</strong>
-          <span>{format.format(new Date(item.starts_at * 1000))}</span></li>)}
-      </ul> : <p>No tienes actividades próximas.</p>}
+          <span>{formatter(locale).format(new Date(item.starts_at * 1000))}</span></li>)}
+      </ul> : <p>{t("No tienes actividades próximas.")}</p>}
       <button type="button" className="button button-light" onClick={() => onNavigate("calendario")}>
-        {role === "profesor" ? "Ver agenda" : "Ver plazos"}</button>
+        {role === "profesor" ? t("Ver agenda") : t("Ver plazos")}</button>
     </Section>}
   </>;
 }

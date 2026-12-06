@@ -1,3 +1,4 @@
+import { usePortalLanguage } from "../../services/portalLanguage.jsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Search, X } from "lucide-react";
 import { ActionDialogSkeleton } from "./ActionDialogSkeleton.jsx";
@@ -5,9 +6,10 @@ import { ActionDialogSkeleton } from "./ActionDialogSkeleton.jsx";
 const demoCategories = ["Todo", "Postulantes", "Programas", "Tutores"];
 
 export function GlobalSearchDialog({ open, items, onClose, onNavigate, connected = false }) {
+  const { locale, t } = usePortalLanguage();
   const ref = useRef(null);
   const categories = connected ? ["Todo", "Secciones"] : demoCategories;
-  const placeholder = connected ? "Buscar secciones del portal" : "Busca postulantes, programas o tutores";
+  const placeholder = connected ? t("Buscar secciones del portal") : "Busca postulantes, programas o tutores";
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("Todo");
   const [loading, setLoading] = useState(false);
@@ -39,15 +41,15 @@ export function GlobalSearchDialog({ open, items, onClose, onNavigate, connected
   }
 
   return (
-    <dialog ref={ref} className="floating-search-dialog" aria-label="Buscar en el portal" onClose={onClose} onClick={(event) => { if (event.target === ref.current) onClose(); }} onKeyDown={handleKeyDown}>
-      <div className="floating-search-input"><Search size={18} /><input value={query} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }} placeholder={placeholder} aria-label={placeholder} /><kbd>Esc</kbd><button type="button" className="floating-icon-button" aria-label="Cerrar búsqueda" onClick={onClose}><X size={16} /></button></div>
-      <nav className="floating-search-categories" aria-label="Filtrar resultados">{categories.map((item) => <button type="button" key={item} className={category === item ? "active" : ""} aria-pressed={category === item} onClick={() => { setCategory(item); setActiveIndex(0); }}>{item}</button>)}</nav>
-      <div className="floating-search-results" aria-live="polite">{loading ? <ActionDialogSkeleton rows={3} /> : groups.length ? groups.map((group) => <section key={group.name}><h2>{group.name}</h2>{group.items.map((item) => {
+    <dialog ref={ref} className="floating-search-dialog" aria-label={t("Buscar en el portal")} onClose={onClose} onClick={(event) => { if (event.target === ref.current) onClose(); }} onKeyDown={handleKeyDown}>
+      <div className="floating-search-input"><Search size={18} /><input value={query} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }} placeholder={placeholder} aria-label={placeholder} /><kbd>Esc</kbd><button type="button" className="floating-icon-button" aria-label={t("Cerrar búsqueda")} onClick={onClose}><X size={16} /></button></div>
+      <nav className="floating-search-categories" aria-label={t("Filtrar resultados")}>{categories.map((item) => <button type="button" key={item} className={category === item ? "active" : ""} aria-pressed={category === item} onClick={() => { setCategory(item); setActiveIndex(0); }}>{t(item)}</button>)}</nav>
+      <div className="floating-search-results" aria-live="polite">{loading ? <ActionDialogSkeleton rows={3} /> : groups.length ? groups.map((group) => <section key={group.name}><h2>{t(group.name)}</h2>{group.items.map((item) => {
         const index = results.indexOf(item);
         const initials = item.title.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
-        return <button type="button" key={item.title} className={`floating-search-result ${activeIndex === index ? "active" : ""}`} onMouseEnter={() => setActiveIndex(index)} onClick={() => { onNavigate(item.route); onClose(); }}><span className={`floating-search-avatar ${group.name === "Programas" ? "program" : ""}`}>{group.name === "Programas" ? "" : initials}</span><span className="floating-search-copy"><strong>{item.title}</strong><small>{item.detail}</small></span>{group.name === "Postulantes" && <span className={`floating-search-risk ${item.risk?.toLowerCase()}`}>{item.risk}</span>}{group.name === "Programas" && <span className="floating-search-count">{item.count} postulantes</span>}{group.name === "Tutores" && <span className="floating-search-count">Tutor</span>}<ArrowRight size={16} /></button>;
-      })}</section>) : <p className="floating-search-empty">No hay coincidencias. Prueba con otro nombre o categoría.</p>}</div>
-      <footer className="floating-search-hints"><span><kbd>↑</kbd> <kbd>↓</kbd> navegar</span><span><kbd>↵</kbd> abrir</span><span><kbd>Esc</kbd> cerrar</span></footer>
+        return <button type="button" key={item.title} className={`floating-search-result ${activeIndex === index ? "active" : ""}`} onMouseEnter={() => setActiveIndex(index)} onClick={() => { onNavigate(item.route); onClose(); }}><span className={`floating-search-avatar ${group.name === "Programas" ? "program" : ""}`}>{group.name === "Programas" ? "" : initials}</span><span className="floating-search-copy"><strong>{item.title}</strong><small>{item.detail}</small></span>{group.name === "Postulantes" && <span className={`floating-search-risk ${item.risk?.toLowerCase()}`}>{item.risk}</span>}{group.name === "Programas" && <span className="floating-search-count">{item.count} postulantes</span>}{group.name === "Tutores" && <span className="floating-search-count">{t("Tutor")}</span>}<ArrowRight size={16} /></button>;
+      })}</section>) : <p className="floating-search-empty">{t("No hay coincidencias. Prueba con otro nombre o categoría.")}</p>}</div>
+      <footer className="floating-search-hints"><span><kbd>↑</kbd> <kbd>↓</kbd> {t("navegar")}</span><span><kbd>↵</kbd> {t("abrir")}</span><span><kbd>Esc</kbd> {t("cerrar")}</span></footer>
     </dialog>
   );
 }
