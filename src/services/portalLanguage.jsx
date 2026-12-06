@@ -1,6 +1,8 @@
 import { createContext, useContext, useMemo } from "react";
 
 const en = {
+  "Reintentar": "Try again",
+  "No se pudo cargar el resumen.": "Could not load the overview.",
   "Resumen": "Overview",
   "Programas": "Programs",
   "Cursos": "Courses",

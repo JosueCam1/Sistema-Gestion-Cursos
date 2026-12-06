@@ -77,6 +77,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
         event.preventDefault();
         if (role) setSearchOpen(true);
       }
+      if (event.key === "Escape") setMobileNav(false);
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
@@ -95,7 +96,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
 
   return <div className="app-shell reference-board-view connected-board">
     <a className="skip-link" href="#main-content">{t("Saltar al contenido")}</a>
-    <aside className={cx("sidebar", mobileNav && "sidebar-open")}>
+    <aside id="portal-navigation" className={cx("sidebar", mobileNav && "sidebar-open")}>
       <div className="brand-lockup"><span className="brand-mark" aria-label={t("Portal de maestrías")}>PM</span></div>
       <div className="sidebar-context"><span className="context-dot" /> {t("PORTAL ACADÉMICO")}</div>
       <button type="button" className="reference-user-mark reference-user-profile-button"
@@ -120,7 +121,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
       onClick={() => setMobileNav(false)} />}
     <div className="workspace">
       <header className="topbar">
-        <button type="button" className="mobile-menu icon-button" aria-label={t("Abrir menú")}
+        <button type="button" className="mobile-menu icon-button" aria-label={t("Abrir menú")} aria-controls="portal-navigation" aria-expanded={mobileNav}
           onClick={() => setMobileNav(true)}><Menu size={20} /></button>
         <div className="top-actions">
           <button type="button" className="global-search" onClick={() => setSearchOpen(true)}>
@@ -131,7 +132,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
           <span className="reference-convocation">{t(titles[role])}</span>
         </div>
       </header>
-      <main id="main-content" className="main-content">
+      <main id="main-content" className="main-content" tabIndex={-1}>
         {error && <p role="alert">{error}</p>}
         <Screen title={title} subtitle={t(allowedPage === "inicio" ? intro[role] : subtitles[allowedPage])}
           aside={<SidePanel title={t("Mi cuenta")} subtitle={t(titles[role])}>
@@ -154,6 +155,6 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
       </main>
     </div>
     <GlobalSearchDialog connected open={searchOpen} onClose={() => setSearchOpen(false)} onNavigate={navigate}
-      items={menu.map(([route, label]) => ({ route, title: t(label), detail: t(subtitles[route] ?? intro[role]), kind: "Secciones" }))} />
+      items={[...menu, ["perfil", "Mi perfil"]].map(([route, label]) => ({ route, title: t(label), detail: t(subtitles[route] ?? intro[role]), kind: "Secciones" }))} />
   </div>;
 }
