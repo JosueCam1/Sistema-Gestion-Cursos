@@ -15,9 +15,9 @@ const today = () => dayKey.format(new Date());
 const toLocalInput = (value) => value ? new Date((value - 5 * 3600) * 1000).toISOString().slice(0, 16) : "";
 const startsAt = (value) => value ? value + ":00-05:00" : null;
 
-function request(path, method = "GET", body) {
+function request(path, method = "GET", body, signal) {
   return apiRequest("/academic" + path, {
-    method,
+    method, signal,
     ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
 }
@@ -98,45 +98,51 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
   const [from, setFrom] = useState("");
   const [period, setPeriod] = useState("día");
   const [source, setSource] = useState("");
+  const [loadingContent, setLoadingContent] = useState(false);
 
   useEffect(() => {
-    let current = true;
-    Promise.all([
-      request("/sections"), request("/inbox"), admin ? request("/users") : [],
-    ]).then(([courses, notices, people]) => {
-      if (!current) return;
-      setSections(courses);
-      setInbox(notices);
-      setAccounts(people);
-    }).catch((failure) => {
-      if (!current) return;
-      if (failure.status === 401) onSessionExpired();
-      else setError(failure.message);
-    });
-    return () => { current = false; };
-  }, [admin, revision, onSessionExpired]);
-
-  useEffect(() => {
-    let current = true;
-    Promise.all(sections.map((row) => request(`/sections/${row.id}/items`)))
-      .then((results) => { if (current) setItems(results.flat()); })
-      .catch((failure) => {
-        if (!current) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const read = (path) => request(path, "GET", undefined, signal);
+    async function load() {
+      try {
+        const needsRoster = staff && sectionId && ["personas", "envio"].includes(page);
+        const needsCover = staff && sectionId && page === "cursos";
+        const [courses, notices, people, roster, image] = await Promise.all([
+          ["avisos", "cuentas"].includes(page) ? [] : read("/sections"),
+          page === "avisos" ? read("/inbox") : [],
+          admin && ["cuentas", "personas", "calendario"].includes(page) ? read("/users") : [],
+          needsRoster ? read(`/sections/${sectionId}/members`) : [],
+          needsCover ? read(`/sections/${sectionId}/cover`) : {},
+        ]);
+        const scopedCourses = ["calendario", "tareas"].includes(page) ? courses :
+          ["cursos", "personas"].includes(page) ? courses.filter((row) => String(row.id) === sectionId) : [];
+        const activities = [];
+        // Avoid opening a request for every course simultaneously on larger accounts.
+        for (let i = 0; i < scopedCourses.length && !signal.aborted; i += 5) {
+          const batch = await Promise.all(scopedCourses.slice(i, i + 5)
+            .map((row) => read(`/sections/${row.id}/items`)));
+          activities.push(...batch.flat());
+        }
+        if (signal.aborted) return;
+        setSections(courses);
+        setInbox(notices);
+        setAccounts(people);
+        setMembers(roster);
+        setCover(image);
+        setItems(activities);
+      } catch (failure) {
+        if (signal.aborted) return;
         if (failure.status === 401) onSessionExpired();
         else setError(failure.message);
-      });
-    return () => { current = false; };
-  }, [sections, onSessionExpired]);
-
-  useEffect(() => {
-    let current = true;
-    if (staff && sectionId) {
-      Promise.all([request(`/sections/${sectionId}/members`), request(`/sections/${sectionId}/cover`)])
-        .then(([roster, image]) => { if (current) { setMembers(roster); setCover(image); } })
-        .catch((failure) => { if (current) setError(failure.message); });
+      } finally {
+        if (!signal.aborted) setLoadingContent(false);
+      }
     }
-    return () => { current = false; };
-  }, [staff, sectionId, revision]);
+    setLoadingContent(true);
+    load();
+    return () => controller.abort();
+  }, [admin, staff, page, sectionId, revision, onSessionExpired]);
 
   useEffect(() => {
     setDetail(null);
@@ -228,7 +234,8 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
       {!activePage && <h2>{t(menus.find(([key]) => key === page)?.[1])}</h2>}
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{t(message)}</p>}
-      <fieldset disabled={busy} className="academic-fields">
+      {loadingContent && <p role="status">{t("Cargando tus datos…")}</p>}
+      <fieldset disabled={busy || loadingContent} aria-busy={loadingContent} className="academic-fields">
         {["cursos", "personas", "envio", ...(staff ? ["calendario"] : [])].includes(page) &&
           <label className="field"><span>{t("Curso y paralelo")}</span>
             <select value={sectionId} onChange={(event) => chooseCourse(event.target.value)}>
@@ -265,7 +272,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
                 {admin && <button type="button" onClick={() => act(() => request(selectionPath + "/cover/approve", "POST"))}>{t("Aprobar portada")}</button>}
               </p>}
             </details>}
-            {topics.length === 0 && <p>{t("Sin temas disponibles.")}</p>}
+            {!loadingContent && topics.length === 0 && <p>{t("Sin temas disponibles.")}</p>}
             <ol>
               {topics.map((topic) => <li key={topic.id}>{itemButton(topic)}
                 <ul>{courseItems.filter((item) => item.parent_id === topic.id).map((item) =>
@@ -290,7 +297,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
               <option value="">{t("Todas")}</option>{Object.entries(categories).map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}
             </select>
           </label>
-          {calendar.length === 0 && <p>{t("Sin actividades programadas.")}</p>}
+          {!loadingContent && calendar.length === 0 && <p>{t("Sin actividades programadas.")}</p>}
           {Object.entries(groupedCalendar).map(([key, entries]) => <section key={key}><h3>{key}</h3>
             <ul>{entries.map((item) => <li key={item.id}>{itemButton(item)}
               <small>{sections.find((row) => row.id === item.section_id)?.subject}</small></li>)}</ul>
@@ -317,7 +324,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
               <option value="administrador">{t("Administración")}</option><option value="profesor">{t("Profesorado")}</option>
             </select></label>}
           </div>
-          {!Object.keys(groupedNotices).length && <p>{t("Sin avisos en este período.")}</p>}
+          {!loadingContent && !Object.keys(groupedNotices).length && <p>{t("Sin avisos en este período.")}</p>}
           {Object.entries(groupedNotices).map(([day, rows]) => <section key={day}><h3>{day}</h3>
             {rows.map((row) => <details key={row.id}><summary>{row.title} · {t(row.source)}</summary><p>{row.body}</p></details>)}
           </section>)}
