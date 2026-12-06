@@ -7,13 +7,13 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, HttpUrl, SecretStr
-from sqlalchemy import delete, select, true
+from sqlalchemy import case, delete, func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .academic_models import (AcademicAttendance, AcademicComment, AcademicCover, AcademicGrade,
                               AcademicFile, AcademicItem, AcademicNotice, AcademicSubmission, TeachingAssignment)
-from .models import LoginSession, User, UserRole, UserPreferences
+from .models import LoginSession, Program, User, UserRole, UserPreferences
 from .security import current_user, db_session, password_hasher, require_origin, user_roles
 from .whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotSection
 
@@ -232,20 +232,74 @@ def remove_account(user_id: int, actor: User = Depends(admin_only), db: Session 
     return Response(status_code=204)
 
 
+def section_scope(roles, user_id):
+    query = select(PilotSection.id)
+    if "administrador" in roles:
+        return query
+    relationship = TeachingAssignment if "profesor" in roles else PilotEnrollment
+    return query.join(relationship, relationship.section_id == PilotSection.id).where(
+        relationship.user_id == user_id
+    )
+
+
+def published_item():
+    parent = AcademicItem.__table__.alias("visible_parent")
+    return (AcademicItem.published == true()) & (
+        AcademicItem.parent_id.is_(None) | select(parent.c.id).where(
+            parent.c.id == AcademicItem.parent_id,
+            parent.c.section_id == AcademicItem.section_id,
+            parent.c.published == true(),
+            parent.c.deleted != true(),
+        ).exists()
+    )
+
+
+@router.get("/overview")
+def overview(user: User = user_dep, db: Session = db_dep):
+    roles = user_roles(db, user.id)
+    admin, teacher = "administrador" in roles, "profesor" in roles
+    if not (admin or teacher or "estudiante" in roles):
+        raise HTTPException(403, "La cuenta no tiene un rol asignado.")
+    scope = section_scope(roles, user.id)
+    metrics = {"sections": db.scalar(select(func.count()).select_from(scope.subquery()))}
+    notices = select(func.count()).select_from(AcademicNotice)
+    if not admin:
+        notices = notices.where(AcademicNotice.recipient_id == user.id)
+    metrics["notices"] = db.scalar(notices)
+    if admin:
+        metrics["programs"] = db.scalar(select(func.count()).select_from(Program))
+        metrics["accounts"] = db.scalar(select(func.count()).select_from(User).where(User.active == true()))
+        return {"metrics": metrics, "upcoming": []}
+
+    filters = [AcademicItem.section_id.in_(scope), AcademicItem.deleted != true()]
+    if not teacher:
+        filters.append(published_item())
+    items = select(func.count()).select_from(AcademicItem).where(*filters)
+    metrics["assessments"] = db.scalar(items.where(AcademicItem.kind.in_(ASSESSMENTS)))
+    metrics["published" if teacher else "classes"] = db.scalar(
+        items.where(published_item() if teacher else AcademicItem.kind == "clase")
+    )
+    upcoming = db.execute(select(
+        AcademicItem.id, AcademicItem.kind, AcademicItem.title, AcademicItem.starts_at,
+        PilotSection.subject, PilotSection.section,
+    ).join(PilotSection, PilotSection.id == AcademicItem.section_id).where(
+        *filters, AcademicItem.starts_at >= int(time()),
+        AcademicItem.kind.in_(ASSESSMENTS | {"clase"}),
+    ).order_by(AcademicItem.starts_at, AcademicItem.id).limit(4))
+    return {"metrics": metrics, "upcoming": [dict(row._mapping) for row in upcoming]}
+
+
 @router.get("/sections")
 def sections(user: User = user_dep, db: Session = db_dep):
-    query = select(PilotSection).order_by(PilotSection.subject, PilotSection.section)
-    if not is_admin(db, user):
-        roles = user_roles(db, user.id)
-        relationship = TeachingAssignment if "profesor" in roles else PilotEnrollment
-        query = query.join(relationship, relationship.section_id == PilotSection.id).where(
-            relationship.user_id == user.id
-        )
+    roles = user_roles(db, user.id)
+    query = select(PilotSection).where(PilotSection.id.in_(section_scope(roles, user.id))).order_by(
+        PilotSection.subject, PilotSection.section
+    )
     return [
         {**fields(section, "id", "subject", "section", "term"),
          "cover": cover.approved_url if (cover := db.get(AcademicCover, section.id)) else None,
          "teacher_ids": list(db.scalars(select(TeachingAssignment.user_id).where(
-             TeachingAssignment.section_id == section.id))) if is_admin(db, user) else []}
+             TeachingAssignment.section_id == section.id))) if "administrador" in roles else []}
         for section in db.scalars(query)
     ]
 
@@ -307,10 +361,12 @@ def list_items(section_id: int, user: User = user_dep, db: Session = db_dep):
     course_access(db, user, section_id)
     q = select(AcademicItem).where(AcademicItem.section_id == section_id, AcademicItem.deleted != true()).order_by(AcademicItem.id)
     if not can_teach(db, user, section_id):
-        q = q.where(AcademicItem.published == true(), AcademicItem.parent_id.in_(
-            select(AcademicItem.id).where(AcademicItem.section_id == section_id, AcademicItem.published == true(), AcademicItem.deleted != true())
-        ) | AcademicItem.parent_id.is_(None))
-    return [view_item(item, db) for item in db.scalars(q)]
+        q = q.where(published_item())
+    file_ids = select(AcademicFile.item_id).where(AcademicFile.item_id == AcademicItem.id)
+    return [{**fields(item, "id", "section_id", "author_id", "parent_id", "kind",
+                      "title", "body", "starts_at", "published"), "has_file": has_file}
+            for item, has_file in db.execute(q.add_columns(case((file_ids.exists(), True), else_=False)))
+            ]
 
 
 def apply_item(db, item, data):

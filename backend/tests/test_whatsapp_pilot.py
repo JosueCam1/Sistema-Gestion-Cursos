@@ -262,12 +262,25 @@ def test_academic_roles_calendar_content_and_private_feedback(client_factory):
             reminder = db.scalar(select(PilotActivity).where(PilotActivity.academic_item_id == exam["id"]))
             assert reminder and reminder.enabled
 
+        teacher_summary = client.get(base + "/overview").json()
+        assert teacher_summary["metrics"]["sections"] == 1
+        assert teacher_summary["metrics"]["assessments"] == 1
+        assert [row["id"] for row in teacher_summary["upcoming"]] == [exam["id"]]
+
         login(client, 2)
+        unrelated_summary = client.get(base + "/overview").json()
+        assert unrelated_summary["metrics"]["assessments"] == 0
+        assert unrelated_summary["upcoming"] == []
         assert client.get(uri + "/file").status_code == 404
         assert client.get(f"{base}/sections/{a}/items").status_code == 404
         assert client.get(base + "/inbox").json() == []
 
         login(client, 1)
+        student_summary = client.get(base + "/overview").json()
+        assert student_summary["metrics"]["assessments"] == 1
+        assert student_summary["metrics"]["notices"] == 1
+        assert student_summary["upcoming"][0]["id"] == exam["id"]
+        assert client.get(f"{base}/sections/{a}/items").json()[-1]["has_file"] is True
         assert client.get(uri + "/file").content == b"%PDF-ficticio"
         assert client.get(base + "/inbox").json()[0]["title"] == "Aviso del curso"
         assert client.post(uri + "/submissions", json={"body": "Mi pregunta"}).status_code == 201
@@ -285,6 +298,9 @@ def test_academic_roles_calendar_content_and_private_feedback(client_factory):
             assert db.scalar(select(PilotActivity.enabled).where(PilotActivity.academic_item_id == exam["id"])) is False
 
         login(client, 1)
+        hidden_summary = client.get(base + "/overview").json()
+        assert hidden_summary["metrics"]["assessments"] == 0
+        assert hidden_summary["upcoming"] == []
         assert client.get(uri + "/grades").status_code == 404
         assert client.get(uri + "/file").status_code == 404
         login(client, 0)
