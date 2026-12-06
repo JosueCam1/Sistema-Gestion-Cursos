@@ -80,3 +80,34 @@
 .whatsapp-pilot-reply {
   white-space: pre-line;
 }
+
+.academic-workspace {
+  display: grid;
+  grid-template-columns: minmax(10rem, 14rem) minmax(0, 1fr);
+  gap: 1.5rem;
+  margin: 1.5rem 0 2rem;
+}
+
+.academic-sidebar, .academic-fields {
+  display: grid;
+  gap: .75rem;
+  align-content: start;
+}
+
+.academic-sidebar .button { justify-content: flex-start; }
+.academic-sidebar [aria-current] { outline: 2px solid #2549b5; }
+.academic-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.academic-content, .academic-content li { overflow-wrap: anywhere; }
+.academic-content details { padding: .65rem 0; }
+.academic-content summary { cursor: pointer; }
+.academic-content li > small { display: block; }
+.academic-content li > button { margin: .2rem; }
+.academic-detail { padding: 1rem; }
+.academic-cover { width: 100%; max-height: 15rem; object-fit: cover; border-radius: .5rem; }
+.academic-filters { display: flex; flex-wrap: wrap; gap: .75rem; }
+.academic-form { max-width: 36rem; padding: .5rem 0; }
+
+@media (max-width: 700px) {
+  .academic-workspace { grid-template-columns: minmax(0, 1fr); }
+  .academic-sidebar { grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); }
+}

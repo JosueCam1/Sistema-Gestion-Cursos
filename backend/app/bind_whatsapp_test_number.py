@@ -15,7 +15,7 @@ from .whatsapp_models import PilotContact
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--email", required=True, choices=[email for email, _, role in ACCOUNTS if role == "postulante"])
+    parser.add_argument("--email", required=True, choices=[email for email, _, role in ACCOUNTS if role == "estudiante"])
     parser.add_argument("--number", required=True, help="Número de prueba en E.164")
     parser.add_argument("--consent-confirmed", action="store_true", required=True)
     args = parser.parse_args()

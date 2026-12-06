@@ -1,0 +1,458 @@
+import { useEffect, useState } from "react";
+import { apiRequest } from "../services/apiClient.js";
+
+const assessmentKinds = ["tarea", "actividad", "cuestionario", "examen", "evaluacion"];
+const categories = {
+  tema: "Tema de estudio", material: "Material", clase: "Clase", tarea: "Tarea",
+  actividad: "Actividad", cuestionario: "Cuestionario", examen: "Examen", evaluacion: "Evaluación",
+};
+const zones = { timeZone: "America/Guayaquil" };
+const dateLabel = new Intl.DateTimeFormat("es-EC", { ...zones, dateStyle: "medium", timeStyle: "short" });
+const dayKey = new Intl.DateTimeFormat("sv-SE", zones);
+const epoch = (value) => new Date(value * 1000);
+const today = () => dayKey.format(new Date());
+const toLocalInput = (value) => value ? new Date((value - 5 * 3600) * 1000).toISOString().slice(0, 16) : "";
+const startsAt = (value) => value ? value + ":00-05:00" : null;
+
+function request(path, method = "GET", body) {
+  return apiRequest("/academic" + path, {
+    method,
+    ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  });
+}
+
+function Form({ onSave, children, label = "Guardar" }) {
+  return <form className="auth-form academic-form" onSubmit={(event) => {
+    event.preventDefault();
+    onSave(Object.fromEntries(new FormData(event.currentTarget)));
+  }}>{children}<button type="submit" className="button button-primary">{label}</button></form>;
+}
+
+function Text({ name, label, value, type = "text", required = true, maxLength }) {
+  return <label className="field"><span>{label}</span>
+    <input name={name} type={type} defaultValue={value ?? ""} required={required} maxLength={maxLength} />
+  </label>;
+}
+
+function Area({ name, label, value, required = false, maxLength = 16000 }) {
+  return <label className="field"><span>{label}</span>
+    <textarea name={name} defaultValue={value ?? ""} required={required} maxLength={maxLength} rows={4} />
+  </label>;
+}
+
+function Select({ name, label, options, value, required = true }) {
+  return <label className="field"><span>{label}</span>
+    <select name={name} defaultValue={value ?? ""} required={required}>
+      <option value="">{required ? "Selecciona una opción" : "Todos / ninguno"}</option>
+      {options.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+    </select>
+  </label>;
+}
+
+function ItemEditor({ item, topics, onSave }) {
+  return <Form label={item ? "Actualizar actividad" : "Crear actividad"} onSave={(data) => onSave({
+    ...data,
+    parent_id: Number(data.parent_id) || null,
+    starts_at: startsAt(data.starts_at),
+    published: data.published === "true",
+  })}>
+    <Text name="title" label="Título" value={item?.title} maxLength={160} />
+    {item ? <input type="hidden" name="kind" value={item.kind} /> :
+      <Select name="kind" label="Categoría" options={Object.entries(categories)} />}
+    {item?.kind !== "tema" && <Select name="parent_id" label="Tema principal" required={false}
+      value={item?.parent_id} options={topics.map((topic) => [topic.id, topic.title])} />}
+    <Area name="body" label="Contenido o instrucciones" value={item?.body} />
+    <Text name="starts_at" label="Fecha y hora en Ecuador" type="datetime-local"
+      required={false} value={toLocalInput(item?.starts_at)} />
+    <Select name="published" label="Visibilidad" value={String(item?.published ?? false)}
+      options={[["false", "Borrador o suspendida"], ["true", "Publicada"]]} />
+  </Form>;
+}
+
+export function AcademicWorkspace({ profile, onSessionExpired }) {
+  const admin = profile.roles.includes("administrador");
+  const teacher = profile.roles.includes("profesor");
+  const staff = admin || teacher;
+  const [page, setPage] = useState("cursos");
+  const [sectionId, setSectionId] = useState("");
+  const [sections, setSections] = useState([]);
+  const [items, setItems] = useState([]);
+  const [members, setMembers] = useState([]);
+  const [accounts, setAccounts] = useState([]);
+  const [cover, setCover] = useState({});
+  const [inbox, setInbox] = useState([]);
+  const [detail, setDetail] = useState(null);
+  const [revision, setRevision] = useState(0);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [category, setCategory] = useState("");
+  const [teacherFilter, setTeacherFilter] = useState("");
+  const [from, setFrom] = useState("");
+  const [period, setPeriod] = useState("día");
+  const [source, setSource] = useState("");
+
+  useEffect(() => {
+    let current = true;
+    Promise.all([
+      request("/sections"), request("/inbox"), admin ? request("/users") : [],
+    ]).then(([courses, notices, people]) => {
+      if (!current) return;
+      setSections(courses);
+      setInbox(notices);
+      setAccounts(people);
+    }).catch((failure) => {
+      if (!current) return;
+      if (failure.status === 401) onSessionExpired();
+      else setError(failure.message);
+    });
+    return () => { current = false; };
+  }, [admin, revision, onSessionExpired]);
+
+  useEffect(() => {
+    let current = true;
+    Promise.all(sections.map((row) => request(`/sections/${row.id}/items`)))
+      .then((results) => { if (current) setItems(results.flat()); })
+      .catch((failure) => {
+        if (!current) return;
+        if (failure.status === 401) onSessionExpired();
+        else setError(failure.message);
+      });
+    return () => { current = false; };
+  }, [sections, onSessionExpired]);
+
+  useEffect(() => {
+    let current = true;
+    if (staff && sectionId) {
+      Promise.all([request(`/sections/${sectionId}/members`), request(`/sections/${sectionId}/cover`)])
+        .then(([roster, image]) => { if (current) { setMembers(roster); setCover(image); } })
+        .catch((failure) => { if (current) setError(failure.message); });
+    }
+    return () => { current = false; };
+  }, [staff, sectionId, revision]);
+
+  async function act(action, success = "Cambios guardados.") {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await action();
+      setMessage(success);
+      setRevision((value) => value + 1);
+    } catch (failure) {
+      if (failure.status === 401) onSessionExpired();
+      else setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openItem(item) {
+    setDetail(null);
+    setError("");
+    try {
+      const [comments, grades, attendance, submissions] = await Promise.all([
+        item.kind === "tema" ? request(`/items/${item.id}/comments`) : [],
+        request(`/items/${item.id}/grades`),
+        staff && item.kind === "clase" ? request(`/items/${item.id}/attendance`) : [],
+        assessmentKinds.includes(item.kind) ? request(`/items/${item.id}/submissions`) : [],
+      ]);
+      setDetail({ id: item.id, comments, grades, attendance, submissions });
+    } catch (failure) {
+      setError(failure.message);
+    }
+  }
+
+  function changePage(next) {
+    setPage(next);
+    setDetail(null);
+    setError("");
+    setMessage("");
+  }
+
+  function chooseCourse(value) {
+    setSectionId(value);
+    setMembers([]);
+    setCover({});
+    setDetail(null);
+  }
+
+  const section = sections.find((entry) => String(entry.id) === sectionId);
+  const selectionPath = section ? `/sections/${section.id}` : "";
+  const courseItems = items.filter((item) => item.section_id === section?.id);
+  const topics = courseItems.filter((item) => item.kind === "tema");
+  const selectedItem = items.find((item) => item.id === detail?.id);
+  const canEditItem = selectedItem && (admin || (teacher && selectedItem.author_id === profile.id));
+  const students = members.filter((row) => row.role === "estudiante");
+  const menus = [["cursos", "Cursos"], ["calendario", "Calendario"], ["avisos", "Notificaciones"],
+    ["tareas", "Asignaciones"], ...(staff ? [["envio", "Enviar avisos"], ["personas", "Estudiantes"]] : []),
+    ...(admin ? [["cuentas", "Cuentas"]] : [])];
+  const dateEnd = from && period === "semana" ? dayKey.format(new Date(Date.parse(from + "T12:00:00-05:00") + 6 * 86400000)) : from;
+
+  function itemButton(item) {
+    return <button type="button" className="button button-light" onClick={() => openItem(item)}>
+      {item.title} · {categories[item.kind]}{item.starts_at ? ` · ${dateLabel.format(epoch(item.starts_at))}` : ""}
+      {staff && !item.published ? " · Suspendida o borrador" : ""}
+    </button>;
+  }
+
+  const calendar = items.filter((item) => item.starts_at && (!category || item.kind === category) &&
+    (!teacherFilter || sections.some((course) =>
+      course.id === item.section_id && course.teacher_ids.includes(Number(teacherFilter)))))
+    .sort((left, right) => left.starts_at - right.starts_at);
+  const groupedCalendar = Object.groupBy(calendar, (item) => dayKey.format(epoch(item.starts_at)));
+  const groupedNotices = Object.groupBy(inbox.filter((notice) => {
+    const day = dayKey.format(epoch(notice.created_at));
+    return (!from || (day >= from && day <= dateEnd)) && (!source || notice.source === source);
+  }), (notice) => dayKey.format(epoch(notice.created_at)));
+
+  return <div className="academic-workspace">
+    <nav className="academic-sidebar" aria-label="Panel académico">
+      {menus.map(([key, label]) => <button key={key} type="button" className="button button-light"
+        aria-current={page === key ? "page" : undefined} onClick={() => changePage(key)}>{label}</button>)}
+    </nav>
+    <section className="academic-content">
+      <h2>{menus.find(([key]) => key === page)?.[1]}</h2>
+      {error && <p role="alert">{error}</p>}
+      {message && <p role="status">{message}</p>}
+      <fieldset disabled={busy} className="academic-fields">
+        {["cursos", "personas", "envio", ...(staff ? ["calendario"] : [])].includes(page) &&
+          <label className="field"><span>Curso y paralelo</span>
+            <select value={sectionId} onChange={(event) => chooseCourse(event.target.value)}>
+              <option value="">Selecciona un curso</option>
+              {sections.map((row) => <option key={row.id} value={row.id}>{row.subject} · {row.section} · {row.term}</option>)}
+            </select>
+          </label>}
+
+        {page === "cursos" && <>
+          {admin && <details><summary>Crear curso y paralelo</summary>
+            <Form label="Crear curso" onSave={(data) => act(async () => {
+              const created = await request("/sections", "POST", data);
+              chooseCourse(String(created.id));
+            })}>
+              <Text name="subject" label="Materia" maxLength={100} /><Text name="section" label="Paralelo" maxLength={40} />
+              <Text name="term" label="Período" maxLength={40} />
+            </Form>
+          </details>}
+          {section && <>
+            <h3>{section.subject}</h3>
+            {section.cover && <img className="academic-cover" src={section.cover} alt="" referrerPolicy="no-referrer" />}
+            {admin && <details><summary>Editar curso</summary>
+              <Form key={section.id} onSave={(data) => act(() => request(selectionPath, "PUT", data))}>
+                <Text name="subject" label="Materia" value={section.subject} maxLength={100} />
+                <Text name="section" label="Paralelo" value={section.section} maxLength={40} />
+                <Text name="term" label="Período" value={section.term} maxLength={40} />
+              </Form>
+            </details>}
+            {staff && <details><summary>Portada del curso</summary>
+              <Form key={section.id} label="Proponer portada" onSave={(data) => act(() => request(selectionPath + "/cover", "PUT", data))}>
+                <Text name="url" type="url" label="URL HTTPS de la imagen" maxLength={500} />
+              </Form>
+              {cover.proposed_url && <p>Portada pendiente: <a href={cover.proposed_url} rel="noreferrer" target="_blank">Ver propuesta</a>
+                {admin && <button type="button" onClick={() => act(() => request(selectionPath + "/cover/approve", "POST"))}>Aprobar portada</button>}
+              </p>}
+            </details>}
+            {topics.length === 0 && <p>Sin temas disponibles.</p>}
+            <ol>
+              {topics.map((topic) => <li key={topic.id}>{itemButton(topic)}
+                <ul>{courseItems.filter((item) => item.parent_id === topic.id).map((item) =>
+                  <li key={item.id}>{itemButton(item)}</li>)}</ul>
+              </li>)}
+            </ol>
+            {courseItems.filter((item) => item.kind !== "tema" && !item.parent_id).map((item) =>
+              <div key={item.id}>{itemButton(item)}</div>)}
+          </>}
+        </>}
+
+        {page === "calendario" && <>
+          {admin && <label className="field"><span>Filtrar por docente</span>
+            <select value={teacherFilter} onChange={(event) => setTeacherFilter(event.target.value)}>
+              <option value="">Todos</option>
+              {accounts.filter((account) => account.roles.includes("profesor")).map((account) =>
+                <option key={account.id} value={account.id}>{account.name}</option>)}
+            </select>
+          </label>}
+          <label className="field"><span>Filtrar por categoría</span>
+            <select value={category} onChange={(event) => setCategory(event.target.value)}>
+              <option value="">Todas</option>{Object.entries(categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </label>
+          {calendar.length === 0 && <p>Sin actividades programadas.</p>}
+          {Object.entries(groupedCalendar).map(([key, entries]) => <section key={key}><h3>{key}</h3>
+            <ul>{entries.map((item) => <li key={item.id}>{itemButton(item)}
+              <small>{sections.find((row) => row.id === item.section_id)?.subject}</small></li>)}</ul>
+          </section>)}
+        </>}
+
+        {staff && section && ["cursos", "calendario"].includes(page) &&
+          <details><summary>Crear actividad en {section.subject}</summary>
+            <ItemEditor key={section.id} topics={topics} onSave={(data) =>
+              act(() => request(selectionPath + "/items", "POST", data))} />
+          </details>}
+
+        {page === "tareas" && <ul>{items.filter((item) => assessmentKinds.includes(item.kind))
+          .map((item) => <li key={item.id}>{itemButton(item)}</li>)}</ul>}
+
+        {page === "avisos" && <>
+          <div className="academic-filters">
+            <label className="field"><span>Desde</span><input type="date" value={from}
+              onChange={(event) => setFrom(event.target.value)} max={today()} /></label>
+            <label className="field"><span>Período</span><select value={period}
+              onChange={(event) => setPeriod(event.target.value)}><option>día</option><option>semana</option></select></label>
+            {staff && <label className="field"><span>Origen</span><select value={source} onChange={(event) => setSource(event.target.value)}>
+              <option value="">Todos</option><option value="estudiante">Estudiantes</option>
+              <option value="administrador">Administración</option><option value="profesor">Profesorado</option>
+            </select></label>}
+          </div>
+          {!Object.keys(groupedNotices).length && <p>Sin avisos en este período.</p>}
+          {Object.entries(groupedNotices).map(([day, rows]) => <section key={day}><h3>{day}</h3>
+            {rows.map((row) => <details key={row.id}><summary>{row.title} · {row.source}</summary><p>{row.body}</p></details>)}
+          </section>)}
+        </>}
+
+        {page === "envio" && section && <Form label="Publicar aviso" onSave={(data) =>
+          act(async () => { await request(selectionPath + "/notices", "POST", {
+            ...data, student_id: Number(data.student_id) || null, email: data.email === "on",
+          }); }, "Aviso publicado.")}>
+          <Select name="student_id" label="Destinatario" required={false}
+            options={students.filter((row) => row.active).map((row) => [row.id, row.name])} />
+          <Text name="title" label="Asunto" maxLength={160} /><Area name="body" label="Mensaje" required maxLength={2200} />
+          <label><input type="checkbox" name="email" /> Encolar también por correo</label>
+        </Form>}
+
+        {page === "personas" && section && <>
+          <ul>{members.map((member) => <li key={member.id}>{member.name} · {member.role}
+            {admin && <button type="button" onClick={() => act(() =>
+              request(selectionPath + `/members/${member.id}?enabled=false`, "PUT"))}>Retirar del curso</button>}
+          </li>)}</ul>
+          {admin && <Form label="Asignar cuenta al curso" onSave={(data) => act(() =>
+            request(selectionPath + `/members/${data.user_id}`, "PUT"))}>
+            <Select name="user_id" label="Cuenta" options={accounts
+              .filter((account) => account.active && !account.roles.includes("administrador"))
+              .map((account) => [account.id, `${account.name} · ${account.roles.join(", ")}`])} />
+          </Form>}
+          <h3>Asistencia</h3>
+          {courseItems.filter((item) => item.kind === "clase").map((item) => <div key={item.id}>{itemButton(item)}</div>)}
+        </>}
+
+        {page === "cuentas" && admin && <>
+          <details><summary>Crear cuenta</summary><AccountForm onSave={(data) => act(() => request("/users", "POST", data))} /></details>
+          {accounts.filter((account) => account.roles.length).map((account) => <details key={account.id}>
+            <summary>{account.name} · {account.roles.join(", ")} · {account.active ? "Activa" : "Suspendida"}</summary>
+            <AccountForm key={JSON.stringify(account)} account={account}
+              onSave={(data) => act(() => request(`/users/${account.id}`, "PUT", data))} />
+            <Form label="Restablecer contraseña" onSave={(data) => act(() =>
+              request(`/users/${account.id}/password`, "PUT", data))}>
+              <Text name="password" label="Contraseña nueva (mínimo 12 caracteres)" type="password" maxLength={256} />
+            </Form>
+            {account.id !== profile.id && <button className="button button-light" type="button" onClick={() => {
+              if (window.confirm(`¿Eliminar el acceso y los datos de contacto de ${account.name}?`)) {
+                act(() => request(`/users/${account.id}`, "DELETE"));
+              }
+            }}>Eliminar cuenta</button>}
+          </details>)}
+        </>}
+
+        {selectedItem && <section className="card academic-detail" key={selectedItem.id}>
+          <button type="button" className="button button-light" onClick={() => setDetail(null)}>Cerrar detalle</button>
+          <h3>{selectedItem.title}</h3>
+          <p className="whatsapp-pilot-reply">{selectedItem.body}</p>
+          {selectedItem.has_file && <a href={`/api/v1/academic/items/${selectedItem.id}/file`}>Descargar material</a>}
+          {assessmentKinds.includes(selectedItem.kind) && <>
+            <h4>{staff ? "Respuestas entregadas" : "Mi respuesta"}</h4>
+            {detail.submissions.map((row) => <p key={row.user_id} className="whatsapp-pilot-reply">{staff && `Cuenta ${row.user_id} · `}{row.body}</p>)}
+            {!staff && !detail.submissions.length && <Form label="Entregar respuesta" onSave={(data) => act(async () => {
+              await request(`/items/${selectedItem.id}/submissions`, "POST", data);
+              await openItem(selectedItem);
+            })}><Area name="body" label="Respuesta" required maxLength={4000} /></Form>}
+          </>}
+          {detail.grades.map((grade) => <p key={grade.user_id}>Calificación: {grade.score}/100 · {grade.rubric} · {grade.feedback}</p>)}
+          {selectedItem.kind === "tema" && <>
+            <h4>Retroalimentación del tema</h4>
+            <ul>{detail.comments.map((row) => <li key={row.id}>{row.body}</li>)}</ul>
+            {!staff && <Form label="Enviar comentario o inconformidad" onSave={(data) => act(async () => {
+              await request(`/items/${selectedItem.id}/comments`, "POST", data);
+              await openItem(selectedItem);
+            })}><Area name="body" label="Comentario al profesor" required maxLength={4000} /></Form>}
+          </>}
+          {canEditItem && <>
+            <details><summary>Adjuntar material</summary>
+              <form className="academic-form" onSubmit={(event) => {
+                event.preventDefault();
+                const file = new FormData(event.currentTarget).get("attachment");
+                if (!file?.size) return;
+                act(() => apiRequest(`/academic/items/${selectedItem.id}/file?filename=${encodeURIComponent(file.name)}`, {
+                  method: "PUT", headers: { "Content-Type": file.type }, body: file,
+                }));
+              }}>
+                <label className="field"><span>Archivo PDF, PNG o JPEG (máximo 8 MB)</span>
+                  <input name="attachment" type="file" accept="application/pdf,image/png,image/jpeg" required />
+                </label>
+                <button type="submit" className="button button-light">Guardar archivo</button>
+              </form>
+            </details>
+            <details><summary>Editar o suspender</summary>
+              <ItemEditor item={selectedItem} topics={items.filter((item) => item.section_id === selectedItem.section_id && item.kind === "tema")}
+                onSave={(data) => act(() => request(`/items/${selectedItem.id}`, "PUT", data))} />
+            </details>
+            <button className="button button-light" type="button" onClick={() => {
+              if (window.confirm(`¿Eliminar «${selectedItem.title}»?`)) act(async () => {
+                await request(`/items/${selectedItem.id}`, "DELETE");
+                setDetail(null);
+              });
+            }}>Eliminar actividad</button>
+            {["clase", "tarea", "actividad", "cuestionario", "examen", "evaluacion"].includes(selectedItem.kind) &&
+              <StudentRecord item={selectedItem} detail={detail} onSave={(path, data) => act(async () => {
+                await request(path, "PUT", data);
+                await openItem(selectedItem);
+              })} />}
+          </>}
+        </section>}
+      </fieldset>
+    </section>
+  </div>;
+}
+
+function AccountForm({ account, onSave }) {
+  return <Form label={account ? "Guardar cuenta" : "Crear cuenta"} onSave={(data) =>
+    onSave({ ...data, active: data.active === "true" })}>
+    <Text name="name" label="Nombre" value={account?.name} maxLength={160} />
+    <Text name="email" label="Correo" value={account?.email} type="email" maxLength={254} />
+    <Select name="role" label="Rol" value={account?.roles[0]}
+      options={[["estudiante", "Estudiante"], ["profesor", "Profesor"], ["administrador", "Administrador"]]} />
+    <Select name="active" label="Acceso" value={String(account?.active ?? true)}
+      options={[["true", "Activo"], ["false", "Suspendido"]]} />
+    {!account && <Text name="password" label="Contraseña inicial (mínimo 12 caracteres)" type="password" maxLength={256} />}
+  </Form>;
+}
+
+function StudentRecord({ item, detail, onSave }) {
+  const [students, setStudents] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    request(`/sections/${item.section_id}/members`)
+      .then((people) => { if (active) setStudents(people.filter((row) => row.role === "estudiante")); })
+      .catch((failure) => { if (active) setError(failure.message); });
+    return () => { active = false; };
+  }, [item.section_id]);
+
+  const attendance = item.kind === "clase";
+  return <details><summary>{attendance ? "Registrar asistencia" : "Calificar y retroalimentar"}</summary>
+    {error && <p role="alert">{error}</p>}
+    <ul>{(attendance ? detail.attendance : detail.grades).map((row) => <li key={row.user_id}>
+      {students.find((student) => student.id === row.user_id)?.name ?? row.user_id} · {row.status ?? row.score}
+    </li>)}</ul>
+    <Form onSave={({ student_id, ...data }) => onSave(`/items/${item.id}/${attendance ? "attendance" : "grades"}/${student_id}`,
+      attendance ? data : { ...data, score: Number(data.score) })}>
+      <Select name="student_id" label="Estudiante" options={students.map((student) => [student.id, student.name])} />
+      {attendance ? <Select name="status" label="Estado" options={[
+        ["presente", "Presente"], ["ausente", "Ausente"], ["tarde", "Tarde"], ["justificado", "Justificado"],
+      ]} /> : <>
+        <Text name="score" type="number" label="Calificación sobre 100" />
+        <Area name="rubric" label="Rúbrica" maxLength={8000} />
+        <Area name="feedback" label="Retroalimentación" maxLength={8000} />
+      </>}
+    </Form>
+  </details>;
+}

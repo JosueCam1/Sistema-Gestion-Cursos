@@ -8,6 +8,7 @@ from sqlalchemy import and_, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .academic_models import TeachingAssignment
 from .models import User, UserRole
 from .security import current_user, db_session, require_origin, user_roles
 from .whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotNotice, PilotSection
@@ -21,7 +22,7 @@ def pilot_today() -> date:
 
 
 def require_staff(user: User = Depends(current_user), db: Session = Depends(db_session)):
-    if not {"coordinador", "administrador"}.intersection(user_roles(db, user.id)):
+    if not {"administrador", "administrador"}.intersection(user_roles(db, user.id)):
         raise HTTPException(403, "Esta acción requiere coordinación o administración.")
 
 
@@ -31,12 +32,12 @@ def eligible_recipients(db: Session):
         .join(PilotEnrollment, PilotEnrollment.section_id == PilotActivity.section_id)
         .join(PilotContact, PilotContact.user_id == PilotEnrollment.user_id)
         .join(User, User.id == PilotEnrollment.user_id)
-        .join(UserRole, and_(UserRole.user_id == User.id, UserRole.role == "postulante"))
+        .join(UserRole, and_(UserRole.user_id == User.id, UserRole.role == "estudiante"))
         .outerjoin(PilotNotice, and_(
             PilotNotice.user_id == PilotEnrollment.user_id,
             PilotNotice.activity_id == PilotActivity.id,
         ))
-        .where(PilotActivity.reminder_on <= pilot_today(), PilotActivity.due_on >= pilot_today(),
+        .where(PilotActivity.reminder_on <= pilot_today(), PilotActivity.due_on >= pilot_today(), PilotActivity.enabled == true(),
                PilotContact.opted_in == true(), User.active == true(), PilotNotice.id.is_(None))
     ).all()
 
@@ -64,18 +65,18 @@ def enqueue_reminders(db: Session) -> int:
 
 def simulate_dispatch(db: Session) -> int:
     pending = db.execute(
-        select(PilotNotice.id, PilotContact.opted_in, User.active, UserRole.user_id, PilotEnrollment.user_id)
+        select(PilotNotice.id, PilotContact.opted_in, User.active, UserRole.user_id, PilotEnrollment.user_id, PilotActivity.enabled)
         .join(User, User.id == PilotNotice.user_id)
         .outerjoin(PilotContact, PilotContact.user_id == User.id)
         .join(PilotActivity, PilotActivity.id == PilotNotice.activity_id)
         .outerjoin(PilotEnrollment, and_(PilotEnrollment.user_id == User.id,
                                         PilotEnrollment.section_id == PilotActivity.section_id))
-        .outerjoin(UserRole, and_(UserRole.user_id == User.id, UserRole.role == "postulante"))
+        .outerjoin(UserRole, and_(UserRole.user_id == User.id, UserRole.role == "estudiante"))
         .where(PilotNotice.status == "pendiente")
     ).all()
     sent = 0
-    for notice_id, opted_in, active, student_role, enrolled in pending:
-        eligible = bool(opted_in and active and student_role is not None and enrolled is not None)
+    for notice_id, opted_in, active, student_role, enrolled, enabled in pending:
+        eligible = bool(opted_in and active and student_role is not None and enrolled is not None and enabled)
         result = db.execute(update(PilotNotice).where(
             PilotNotice.id == notice_id, PilotNotice.status == "pendiente"
         ).values(
@@ -160,7 +161,7 @@ def save_invite(section_id: int, data: Invite, db: Session = Depends(db_session)
 
 def student_contact(db: Session, user: User) -> PilotContact:
     contact = db.get(PilotContact, user.id)
-    if not contact or "postulante" not in user_roles(db, user.id):
+    if not contact or "estudiante" not in user_roles(db, user.id):
         raise HTTPException(404, "Esta cuenta no tiene un número vinculado en el piloto.")
     return contact
 
@@ -189,9 +190,13 @@ def assistant_reply(db: Session, linked_user_id: int, option: str) -> str:
     if option == "ayuda":
         reply = "Elige Pendientes, Plazos o Tutor. Si necesitas ayuda adicional, contacta a coordinación desde el portal."
     elif option == "tutor":
-        reply = "\n".join(
-            f"{s.subject} ({s.section}): {s.tutor}." for s in db.scalars(student_sections(db, linked_user_id))
-        ) or "Todavía no tienes un tutor asignado. Contacta a coordinación desde el portal."
+        lines = []
+        for section in db.scalars(student_sections(db, linked_user_id)):
+            teachers = db.scalars(select(User.name).join(TeachingAssignment, TeachingAssignment.user_id == User.id)
+                                  .where(TeachingAssignment.section_id == section.id, User.active == true())
+                                  .order_by(User.name)).all()
+            lines.append(f"{section.subject} ({section.section}): {', '.join(teachers) or section.tutor}.")
+        reply = "\n".join(lines) or "Todavía no tienes un tutor asignado. Contacta a coordinación desde el portal."
     else:
         activities = (
             select(PilotActivity, PilotSection.subject)
@@ -224,7 +229,10 @@ def notices(db: Session = Depends(db_session)):
 
 @router.post("/reminders/run", dependencies=[*mutating, Depends(require_staff)])
 def run_reminders(request: Request, db: Session = Depends(db_session)):
-    cloud = request.app.state.whatsapp_cloud
+    return process_reminders(db, request.app.state.whatsapp_cloud)
+
+
+def process_reminders(db: Session, cloud):
     if cloud:
         from .whatsapp_cloud import dispatch
 

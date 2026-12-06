@@ -30,7 +30,7 @@ def portal(monkeypatch, tmp_path):
     with TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN}) as client:
         with Session(app.state.engine) as db, db.begin():
             accounts = {}
-            for role in ("coordinador", "tutor"):
+            for role in ("administrador", "profesor"):
                 user = User(email=f"{role}-{suffix}@example.com", name="Cuenta ficticia",
                             password_hash=password_hash)
                 db.add(user)
@@ -56,9 +56,9 @@ def login(client, email, password=PASSWORD, **options):
 def test_session_and_program_persist_across_clients(portal):
     client, engine, accounts, code = portal
     assert client.get("/api/v1/users/me").status_code == 401
-    response = login(client, accounts["coordinador"][1])
+    response = login(client, accounts["administrador"][1])
     assert response.status_code == 200
-    assert response.json()["roles"] == ["coordinador"]
+    assert response.json()["roles"] == ["administrador"]
     assert "password_hash" not in response.json()
     assert all(flag in response.headers["set-cookie"].lower()
                for flag in ("httponly", "secure", "samesite=lax"))
@@ -78,7 +78,7 @@ def test_session_and_program_persist_across_clients(portal):
     other_app = main.create_app()
     with TestClient(other_app, base_url=ORIGIN, headers={"Origin": ORIGIN}) as other:
         other.cookies.set(COOKIE_NAME, token)
-        assert other.get("/api/v1/users/me").json()["email"] == accounts["coordinador"][1]
+        assert other.get("/api/v1/users/me").json()["email"] == accounts["administrador"][1]
         with Session(engine) as db:
             offset = len(list(db.scalars(select(Program.id).where(Program.id < created.json()["id"]))))
         assert created.json() in other.get(f"/api/v1/programs?offset={offset}").json()["items"]
@@ -88,7 +88,7 @@ def test_session_and_program_persist_across_clients(portal):
 
 def test_tutor_cannot_manage_programs_and_expired_sessions_fail(portal):
     client, engine, accounts, code = portal
-    email = accounts["tutor"][1]
+    email = accounts["profesor"][1]
     assert login(client, email, headers={"Origin": "https://other.test"}).status_code == 403
     assert login(client, email, "incorrecta").status_code == 401
     assert login(client, email).status_code == 200
@@ -105,7 +105,7 @@ def test_tutor_cannot_manage_programs_and_expired_sessions_fail(portal):
 def test_login_attempts_are_limited(portal):
     client, _, accounts, _ = portal
     for _ in range(10):
-        assert login(client, accounts["tutor"][1], "incorrecta").status_code == 401
-    response = login(client, accounts["tutor"][1])
+        assert login(client, accounts["profesor"][1], "incorrecta").status_code == 401
+    response = login(client, accounts["profesor"][1])
     assert response.status_code == 429
     assert response.headers["Retry-After"] == "60"

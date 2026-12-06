@@ -1,3 +1,4 @@
+import { AcademicEmail } from "./AcademicEmail.jsx";
 import { useEffect, useState } from "react";
 import { whatsappPilotRequest as request } from "../services/whatsappPilotApi.js";
 
@@ -174,6 +175,7 @@ export function WhatsAppPilot({ staff }) {
           await refreshNotices();
         }) : null} />
       </fieldset>
+      {staff && <AcademicEmail sections={sections} onProcessed={refreshNotices} />}
     </section>
   );
 }

@@ -2,13 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import { GraduationCap } from "lucide-react";
 import { portalApi } from "../services/portalApi.js";
 import { WhatsAppPilot } from "./WhatsAppPilot.jsx";
+import { AcademicWorkspace } from "./AcademicWorkspace.jsx";
 import { ConnectedPrograms } from "./coordinator/ConnectedPrograms.jsx";
 
 const roleLabels = {
   administrador: "Administrador",
-  coordinador: "Coordinador",
-  tutor: "Tutor",
-  postulante: "Postulante",
+  profesor: "Profesor",
+  estudiante: "Estudiante",
 };
 
 export function ConnectedPortal() {
@@ -95,7 +95,7 @@ export function ConnectedPortal() {
     );
   }
 
-  const canManagePrograms = profile.roles.some((role) => ["administrador", "coordinador"].includes(role));
+  const canManagePrograms = profile.roles.includes("administrador");
   return (
     <main className="connected-portal">
       <header className="connected-header">
@@ -106,11 +106,12 @@ export function ConnectedPortal() {
         <button className="button button-light" type="button" disabled={busy} onClick={logout}>Cerrar sesión</button>
       </header>
       {error && <p role="alert">{error}</p>}
-      {canManagePrograms ? (
+      <AcademicWorkspace profile={profile} onSessionExpired={expireSession} />
+      {canManagePrograms && <details><summary>Catálogo de programas</summary>
         <ConnectedPrograms onSessionExpired={expireSession} />
-      ) : <p>Sesión iniciada.</p>}
+      </details>}
       {import.meta.env.VITE_WHATSAPP_PILOT === "true" &&
-        (canManagePrograms || profile.roles.includes("postulante")) && <WhatsAppPilot staff={canManagePrograms} />}
+        (canManagePrograms || profile.roles.includes("estudiante")) && <WhatsAppPilot staff={canManagePrograms} />}
     </main>
   );
 }

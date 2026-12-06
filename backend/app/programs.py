@@ -33,7 +33,7 @@ class ProgramPage(BaseModel):
 
 
 def require_program_access(user: User = Depends(current_user), db: Session = Depends(db_session)):
-    if not {"administrador", "coordinador"}.intersection(user_roles(db, user.id)):
+    if not {"administrador"}.intersection(user_roles(db, user.id)):
         raise HTTPException(403, "No tienes permiso para gestionar programas.")
 
 

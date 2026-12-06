@@ -3,6 +3,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from time import time
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -13,6 +14,11 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.main import create_app
+from app.academic_email import EmailNotice
+from app.academic_models import (
+    AcademicAttendance, AcademicComment, AcademicCover, AcademicFile, AcademicGrade,
+    AcademicItem, AcademicNotice, AcademicSubmission, TeachingAssignment,
+)
 from app.models import LoginSession, User, UserRole
 from app.seed_whatsapp_pilot import ACCOUNTS, seed
 from app.whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotInbound, PilotNotice, PilotSection
@@ -55,9 +61,16 @@ def client_factory(database):
                     section_ids = db.scalars(select(PilotEnrollment.section_id).where(
                         PilotEnrollment.user_id.in_(ids))).all()
                     db.execute(delete(PilotInbound).where(PilotInbound.message_id.in_(["wa-in-1", "wa-in-2"])))
-                    for model in (PilotNotice, PilotEnrollment, PilotContact, LoginSession, UserRole):
+                    item_ids = db.scalars(select(AcademicItem.id).where(AcademicItem.section_id.in_(section_ids))).all()
+                    for model in (AcademicAttendance, AcademicComment, AcademicFile, AcademicGrade, AcademicSubmission):
+                        db.execute(delete(model).where(model.item_id.in_(item_ids)))
+                    for model in (AcademicCover, AcademicNotice):
+                        db.execute(delete(model).where(model.section_id.in_(section_ids)))
+                    for model in (EmailNotice, PilotNotice, PilotEnrollment, PilotContact, LoginSession, UserRole, TeachingAssignment):
                         db.execute(delete(model).where(model.user_id.in_(ids)))
                     db.execute(delete(PilotActivity).where(PilotActivity.section_id.in_(section_ids)))
+                    db.execute(delete(AcademicItem).where(AcademicItem.id.in_(item_ids), AcademicItem.parent_id.is_not(None)))
+                    db.execute(delete(AcademicItem).where(AcademicItem.id.in_(item_ids)))
                     db.execute(delete(PilotSection).where(PilotSection.id.in_(section_ids)))
                     db.execute(delete(User).where(User.id.in_(ids)))
 
@@ -175,3 +188,105 @@ def test_cloud_does_not_send_after_thirty_days(client_factory, monkeypatch):
         assert client.post(PILOT + "/reminders/run").status_code == 410
         assert webhook(client).status_code == 410
         assert client.get(PILOT + "/notices").json() == []
+
+
+def test_email_publications_and_reminders(client_factory, monkeypatch):
+    monkeypatch.setenv("ACADEMIC_EMAIL_ENABLED", "true")
+    monkeypatch.setenv("ACADEMIC_EMAIL_MODE", "simulation")
+    base = "/api/v1/notifications/email"
+    with client_factory() as client:
+        login(client, 2)
+        assert client.post(base + "/run").status_code == 403
+        login(client, 0)
+        with Session(client.app.state.engine) as db:
+            section = db.scalar(select(PilotSection.id).where(PilotSection.section == "A"))
+        for category in ("Asignación", "Anuncio", "Aviso académico"):
+            data = {"event_id": str(uuid4()), "section_id": section, "category": category,
+                    "title": "Prueba", "message": "Mensaje de prueba."}
+            response = client.post(base + "/publications", json=data)
+            assert response.status_code == 202, response.text
+            assert response.json() == {"queued": 1}
+            assert client.post(base + "/publications", json=data).json() == {"queued": 0}
+        invalid = client.post(base + "/publications", json={**data, "title": ""})
+        assert invalid.status_code == 422
+        combined = client.post(base + "/run-all").json()
+        assert combined["whatsapp"] == {"queued": 1, "sent": 1, "mode": "simulation"}
+        result = combined["email"]
+        assert result == {"mode": "simulation", "reminders": 2, "processed": {"simulado": 5}}
+        again = client.post(base + "/run-all").json()
+        assert again["email"]["processed"] == {}
+        assert again["whatsapp"]["sent"] == 0
+        with Session(client.app.state.engine) as db:
+            rows = db.execute(select(EmailNotice.event_key, User.email)
+                              .join(User, User.id == EmailNotice.user_id)).all()
+            publications = [email for key, email in rows if key.startswith("publication:")]
+            reminders = {email for key, email in rows if key.startswith("deadline:")}
+            assert publications == [ACCOUNTS[1][0]] * 3
+            assert reminders == {ACCOUNTS[1][0], ACCOUNTS[2][0]}
+
+
+def test_academic_roles_calendar_content_and_private_feedback(client_factory):
+    base = "/api/v1/academic"
+    with client_factory() as client:
+        login(client, 0)
+        accounts = client.get(base + "/users").json()
+        student_id = next(row["id"] for row in accounts if row["email"] == ACCOUNTS[1][0])
+        courses = client.get(base + "/sections").json()
+        a = next(row["id"] for row in courses if row["section"] == "A")
+        b = next(row["id"] for row in courses if row["section"] == "B")
+
+        login(client, 3)
+        assert client.get(base + "/users").status_code == 403
+        assert [row["id"] for row in client.get(base + "/sections").json()] == [a]
+        payload = {"title": "Tema de investigación", "kind": "tema", "published": True}
+        assert client.post(f"{base}/sections/{b}/items", json=payload).status_code == 404
+        topic = client.post(f"{base}/sections/{a}/items", json=payload).json()
+        due = (datetime.now(timezone.utc) + timedelta(hours=8)).isoformat()
+        task = {"title": "Pregunta de investigación", "kind": "cuestionario",
+                "parent_id": topic["id"], "body": "Formula tu pregunta.", "starts_at": due, "published": True}
+        response = client.post(f"{base}/sections/{a}/items", json=task)
+        assert response.status_code == 201, response.text
+        exam = response.json()
+        uri = f"{base}/items/{exam['id']}"
+        assert client.put(uri + "/file?filename=guia.pdf", content=b"%PDF-ficticio",
+                          headers={"Content-Type": "application/pdf"}).status_code == 204
+        assert client.post(f"{base}/sections/{a}/notices", json={
+            "title": "Aviso del curso", "body": "Revisa las indicaciones.",
+        }).json() == {"recipients": 1}
+        assert client.put(f"{base}/sections/{a}/cover", json={"url": "https://example.com/portada.png"}).status_code == 200
+        assert client.post(f"{base}/sections/{a}/cover/approve").status_code == 403
+        with Session(client.app.state.engine) as db:
+            reminder = db.scalar(select(PilotActivity).where(PilotActivity.academic_item_id == exam["id"]))
+            assert reminder and reminder.enabled
+
+        login(client, 2)
+        assert client.get(uri + "/file").status_code == 404
+        assert client.get(f"{base}/sections/{a}/items").status_code == 404
+        assert client.get(base + "/inbox").json() == []
+
+        login(client, 1)
+        assert client.get(uri + "/file").content == b"%PDF-ficticio"
+        assert client.get(base + "/inbox").json()[0]["title"] == "Aviso del curso"
+        assert client.post(uri + "/submissions", json={"body": "Mi pregunta"}).status_code == 201
+        assert client.post(uri + "/submissions", json={"body": "Duplicada"}).status_code == 409
+        assert client.post(f"{base}/items/{topic['id']}/comments",
+                           json={"body": "Solicito una aclaración."}).status_code == 201
+
+        login(client, 3)
+        assert client.get(base + "/inbox").json()[0]["source"] == "estudiante"
+        assert client.put(uri + f"/grades/{student_id}", json={
+            "score": 94, "rubric": "Claridad", "feedback": "Buena formulación",
+        }).status_code == 200
+        assert client.put(f"{base}/items/{topic['id']}", json={**payload, "published": False}).status_code == 200
+        with Session(client.app.state.engine) as db:
+            assert db.scalar(select(PilotActivity.enabled).where(PilotActivity.academic_item_id == exam["id"])) is False
+
+        login(client, 1)
+        assert client.get(uri + "/grades").status_code == 404
+        assert client.get(uri + "/file").status_code == 404
+        login(client, 0)
+        assert client.post(f"{base}/sections/{a}/cover/approve").status_code == 200
+        assert client.put(f"{base}/users/{student_id}/password", json={"password": "new-test-password-2026"}).status_code == 204
+        assert client.post("/api/v1/auth/session", json={
+            "email": ACCOUNTS[1][0], "password": PASSWORD,
+        }).status_code == 401

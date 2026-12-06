@@ -1,0 +1,571 @@
+from datetime import datetime, timedelta, timezone
+from os import environ
+from urllib.parse import quote
+from uuid import uuid4
+from time import time
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, HttpUrl, SecretStr
+from sqlalchemy import delete, select, true
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .academic_models import (AcademicAttendance, AcademicComment, AcademicCover, AcademicGrade,
+                              AcademicFile, AcademicItem, AcademicNotice, AcademicSubmission, TeachingAssignment)
+from .models import LoginSession, User, UserRole
+from .security import current_user, db_session, password_hasher, require_origin, user_roles
+from .whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotSection
+
+router = APIRouter(prefix="/academic", tags=["Gestión académica"])
+writes = [Depends(require_origin)]
+db_dep = Depends(db_session)
+user_dep = Depends(current_user)
+RoleName = Literal["administrador", "profesor", "estudiante"]
+ASSESSMENTS = {"tarea", "actividad", "examen", "evaluacion", "cuestionario"}
+FILE_TYPES = {"application/pdf": b"%PDF-", "image/png": b"\x89PNG\r\n\x1a\n",
+              "image/jpeg": b"\xff\xd8\xff"}
+MAX_FILE_SIZE = 8 * 1024 * 1024
+
+
+class CleanModel(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+
+class AccountInput(CleanModel):
+    name: str = Field(min_length=1, max_length=160)
+    email: EmailStr
+    role: RoleName
+    active: bool = True
+
+
+class AccountCreate(AccountInput):
+    password: SecretStr = Field(min_length=12, max_length=256)
+
+
+class PasswordInput(CleanModel):
+    password: SecretStr = Field(min_length=12, max_length=256)
+
+
+class SectionInput(CleanModel):
+    subject: str = Field(min_length=1, max_length=100)
+    section: str = Field(min_length=1, max_length=40)
+    term: str = Field(min_length=1, max_length=40)
+
+
+class ItemInput(CleanModel):
+    title: str = Field(min_length=1, max_length=160)
+    body: str = Field(default="", max_length=16000)
+    kind: Literal["tema", "material", "clase", "tarea", "actividad", "cuestionario", "examen", "evaluacion"]
+    starts_at: AwareDatetime | None = None
+    published: bool = False
+    parent_id: int | None = None
+
+
+class CommentInput(CleanModel):
+    body: str = Field(min_length=1, max_length=4000)
+
+
+class NoticeInput(CommentInput):
+    body: str = Field(min_length=1, max_length=2200)
+    title: str = Field(min_length=1, max_length=160, pattern=r"^[^\r\n]+$")
+    student_id: int | None = None
+    email: bool = False
+
+
+class GradeInput(CleanModel):
+    score: int = Field(ge=0, le=100)
+    rubric: str = Field(default="", max_length=8000)
+    feedback: str = Field(default="", max_length=8000)
+
+
+class AttendanceInput(BaseModel):
+    status: Literal["presente", "ausente", "tarde", "justificado"]
+
+
+class CoverInput(BaseModel):
+    url: HttpUrl
+
+
+def is_admin(db, user):
+    return "administrador" in user_roles(db, user.id)
+
+
+def admin_only(user: User = user_dep, db: Session = db_dep):
+    if not is_admin(db, user):
+        raise HTTPException(403, "Se requiere el rol de administrador.")
+    return user
+
+
+def fail_missing():
+    raise HTTPException(404, "Recurso académico no disponible.")
+
+
+def can_teach(db, user, section_id):
+    return is_admin(db, user) or (
+        "profesor" in user_roles(db, user.id)
+        and db.get(TeachingAssignment, (section_id, user.id)) is not None
+    )
+
+
+def enrolled(db, section_id, user_id):
+    return db.get(PilotEnrollment, (section_id, user_id)) is not None
+
+
+def course_access(db, user, section_id, manage=False):
+    section = db.get(PilotSection, section_id)
+    if not section or not (can_teach(db, user, section_id) or
+                           (not manage and "estudiante" in user_roles(db, user.id) and enrolled(db, section_id, user.id))):
+        fail_missing()
+    return section
+
+
+def get_item(db, user, item_id, manage=False):
+    item = db.get(AcademicItem, item_id)
+    if not item or item.deleted:
+        fail_missing()
+    course_access(db, user, item.section_id, manage)
+    if manage and not is_admin(db, user) and item.author_id != user.id:
+        fail_missing()
+    if not can_teach(db, user, item.section_id):
+        parent = db.get(AcademicItem, item.parent_id) if item.parent_id else None
+        if not item.published or (parent and (parent.deleted or not parent.published)):
+            fail_missing()
+    return item
+
+
+def fields(record, *names):
+    return {name: getattr(record, name) for name in names}
+
+
+def view_item(item, db):
+    return {**fields(item, "id", "section_id", "author_id", "parent_id", "kind",
+                     "title", "body", "starts_at", "published"),
+            "has_file": db.scalar(select(AcademicFile.item_id).where(AcademicFile.item_id == item.id)) is not None}
+
+
+def save(db):
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "La operación entra en conflicto con un registro existente.") from None
+
+
+def user_view(db, user):
+    return {**fields(user, "id", "name", "email", "active"), "roles": user_roles(db, user.id)}
+
+
+def target_user(db, user_id):
+    user = db.get(User, user_id)
+    if not user:
+        fail_missing()
+    return user
+
+
+def validate_email(email):
+    email = str(email).lower()
+    if len(email) > 254:
+        raise HTTPException(422, "El correo es demasiado largo.")
+    return email
+
+
+@router.get("/users", dependencies=[Depends(admin_only)])
+def accounts(db: Session = db_dep):
+    return [user_view(db, user) for user in db.scalars(select(User).order_by(User.id))]
+
+
+@router.post("/users", status_code=201, dependencies=writes + [Depends(admin_only)])
+def create_account(data: AccountCreate, db: Session = db_dep):
+    with db.no_autoflush:
+        user = User(name=data.name, email=validate_email(data.email), active=data.active,
+                    password_hash=password_hasher.hash(data.password.get_secret_value()))
+        db.add(user)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "El correo ya está registrado.") from None
+    db.add(UserRole(user_id=user.id, role=data.role))
+    save(db)
+    return user_view(db, user)
+
+
+@router.put("/users/{user_id}", dependencies=writes)
+def edit_account(user_id: int, data: AccountInput, actor: User = Depends(admin_only), db: Session = db_dep):
+    user = target_user(db, user_id)
+    if actor.id == user_id and (not data.active or data.role != "administrador"):
+        raise HTTPException(409, "Conserva tu cuenta de administrador activa.")
+    previous = user_roles(db, user_id)
+    user.name, user.email, user.active = data.name, validate_email(data.email), data.active
+    if previous != [data.role]:
+        db.execute(delete(UserRole).where(UserRole.user_id == user_id))
+        db.execute(delete(TeachingAssignment).where(TeachingAssignment.user_id == user_id))
+        db.execute(delete(PilotEnrollment).where(PilotEnrollment.user_id == user_id))
+        db.add(UserRole(user_id=user_id, role=data.role))
+    if not data.active or previous != [data.role]:
+        db.execute(delete(LoginSession).where(LoginSession.user_id == user_id))
+    save(db)
+    return user_view(db, user)
+
+
+@router.put("/users/{user_id}/password", status_code=204, dependencies=writes + [Depends(admin_only)])
+def reset_password(user_id: int, data: PasswordInput, db: Session = db_dep):
+    target_user(db, user_id).password_hash = password_hasher.hash(data.password.get_secret_value())
+    db.execute(delete(LoginSession).where(LoginSession.user_id == user_id))
+    save(db)
+    return Response(status_code=204)
+
+
+@router.delete("/users/{user_id}", status_code=204, dependencies=writes)
+def remove_account(user_id: int, actor: User = Depends(admin_only), db: Session = db_dep):
+    if actor.id == user_id:
+        raise HTTPException(409, "No puedes retirar tu propia cuenta de administrador.")
+    user = target_user(db, user_id)
+    user.active = False
+    user.name = "Cuenta eliminada"
+    user.email = f"eliminada-{uuid4().hex}@example.invalid"
+    user.password_hash = password_hasher.hash(uuid4().hex)
+    for model in (UserRole, TeachingAssignment, PilotEnrollment, LoginSession, PilotContact):
+        db.execute(delete(model).where(model.user_id == user_id))
+    save(db)
+    return Response(status_code=204)
+
+
+@router.get("/sections")
+def sections(user: User = user_dep, db: Session = db_dep):
+    query = select(PilotSection).order_by(PilotSection.subject, PilotSection.section)
+    if not is_admin(db, user):
+        roles = user_roles(db, user.id)
+        relationship = TeachingAssignment if "profesor" in roles else PilotEnrollment
+        query = query.join(relationship, relationship.section_id == PilotSection.id).where(
+            relationship.user_id == user.id
+        )
+    return [
+        {**fields(section, "id", "subject", "section", "term"),
+         "cover": cover.approved_url if (cover := db.get(AcademicCover, section.id)) else None,
+         "teacher_ids": list(db.scalars(select(TeachingAssignment.user_id).where(
+             TeachingAssignment.section_id == section.id))) if is_admin(db, user) else []}
+        for section in db.scalars(query)
+    ]
+
+
+@router.post("/sections", status_code=201, dependencies=writes + [Depends(admin_only)])
+def add_section(data: SectionInput, db: Session = db_dep):
+    section = PilotSection(**data.model_dump(), tutor="Por asignar")
+    db.add(section)
+    save(db)
+    return fields(section, "id", "subject", "section", "term")
+
+
+@router.put("/sections/{section_id}", dependencies=writes + [Depends(admin_only)])
+def edit_section(section_id: int, data: SectionInput, db: Session = db_dep):
+    section = db.get(PilotSection, section_id)
+    if not section:
+        fail_missing()
+    for key, value in data.model_dump().items():
+        setattr(section, key, value)
+    save(db)
+    return fields(section, "id", "subject", "section", "term")
+
+
+@router.put("/sections/{section_id}/members/{user_id}", dependencies=writes + [Depends(admin_only)])
+def membership(section_id: int, user_id: int, enabled: bool = True, db: Session = db_dep):
+    if not db.get(PilotSection, section_id):
+        fail_missing()
+    user = target_user(db, user_id)
+    roles = user_roles(db, user_id)
+    if "estudiante" in roles:
+        model = PilotEnrollment
+    elif "profesor" in roles:
+        model = TeachingAssignment
+    else:
+        raise HTTPException(422, "Asigna una cuenta de profesor o estudiante.")
+    member = db.get(model, (section_id, user_id))
+    if enabled and not user.active:
+        raise HTTPException(409, "La cuenta está suspendida.")
+    if enabled and member is None:
+        db.add(model(section_id=section_id, user_id=user_id))
+    elif not enabled and member is not None:
+        db.delete(member)
+    save(db)
+    return {"enabled": enabled}
+
+
+@router.get("/sections/{section_id}/members")
+def roster(section_id: int, user: User = user_dep, db: Session = db_dep):
+    course_access(db, user, section_id, True)
+    result = []
+    for model, role in ((TeachingAssignment, "profesor"), (PilotEnrollment, "estudiante")):
+        query = select(User).join(model, model.user_id == User.id).where(model.section_id == section_id)
+        result.extend({**fields(row, "id", "name", "active"), "role": role} for row in db.scalars(query))
+    return result
+
+
+@router.get("/sections/{section_id}/items")
+def list_items(section_id: int, user: User = user_dep, db: Session = db_dep):
+    course_access(db, user, section_id)
+    q = select(AcademicItem).where(AcademicItem.section_id == section_id, AcademicItem.deleted != true()).order_by(AcademicItem.id)
+    if not can_teach(db, user, section_id):
+        q = q.where(AcademicItem.published == true(), AcademicItem.parent_id.in_(
+            select(AcademicItem.id).where(AcademicItem.section_id == section_id, AcademicItem.published == true(), AcademicItem.deleted != true())
+        ) | AcademicItem.parent_id.is_(None))
+    return [view_item(item, db) for item in db.scalars(q)]
+
+
+def apply_item(db, item, data):
+    if data.parent_id:
+        parent = db.get(AcademicItem, data.parent_id)
+        if (not parent or parent.deleted or parent.id == item.id or parent.section_id != item.section_id or
+                parent.kind != "tema" or parent.parent_id is not None or data.kind == "tema"):
+            raise HTTPException(422, "Selecciona un tema principal del mismo curso.")
+    if item.id and data.kind != item.kind:
+        raise HTTPException(422, "La categoría de una actividad existente es fija.")
+    for key, value in data.model_dump(exclude={"starts_at"}).items():
+        setattr(item, key, value)
+    item.starts_at = int(data.starts_at.timestamp()) if data.starts_at else None
+
+
+def sync_reminder(db, item):
+    existing = db.scalar(select(PilotActivity).where(PilotActivity.academic_item_id == item.id))
+    active = item.kind in ASSESSMENTS and item.published and not item.deleted and item.starts_at is not None
+    if item.parent_id:
+        parent = db.get(AcademicItem, item.parent_id)
+        active = active and parent is not None and parent.published and not parent.deleted
+    if active:
+        day = datetime.fromtimestamp(item.starts_at, timezone(timedelta(hours=-5))).date()
+        if existing is None:
+            existing = PilotActivity(section_id=item.section_id, academic_item_id=item.id)
+            db.add(existing)
+        existing.title, existing.due_on, existing.reminder_on = item.title, day, day - timedelta(days=1)
+    if existing is not None:
+        existing.enabled = active
+
+
+@router.post("/sections/{section_id}/items", status_code=201, dependencies=writes)
+def add_item(section_id: int, data: ItemInput, user: User = user_dep, db: Session = db_dep):
+    course_access(db, user, section_id, True)
+    item = AcademicItem(section_id=section_id, author_id=user.id)
+    apply_item(db, item, data)
+    db.add(item)
+    db.flush()
+    sync_reminder(db, item)
+    save(db)
+    return view_item(item, db)
+
+
+@router.put("/items/{item_id}", dependencies=writes)
+def edit_item(item_id: int, data: ItemInput, user: User = user_dep, db: Session = db_dep):
+    item = get_item(db, user, item_id, True)
+    apply_item(db, item, data)
+    sync_reminder(db, item)
+    if item.kind == "tema":
+        for child in db.scalars(select(AcademicItem).where(AcademicItem.parent_id == item.id)):
+            sync_reminder(db, child)
+    save(db)
+    return view_item(item, db)
+
+
+@router.delete("/items/{item_id}", status_code=204, dependencies=writes)
+def delete_item(item_id: int, user: User = user_dep, db: Session = db_dep):
+    item = get_item(db, user, item_id, True)
+    item.deleted = True
+    item.published = False
+    sync_reminder(db, item)
+    for child in db.scalars(select(AcademicItem).where(AcademicItem.parent_id == item.id)):
+        child.deleted = True
+        child.published = False
+        sync_reminder(db, child)
+    save(db)
+    return Response(status_code=204)
+
+
+@router.get("/items/{item_id}/comments")
+def comments(item_id: int, user: User = user_dep, db: Session = db_dep):
+    item = get_item(db, user, item_id)
+    query = select(AcademicComment).where(AcademicComment.item_id == item.id).order_by(AcademicComment.id)
+    if not can_teach(db, user, item.section_id):
+        query = query.where(AcademicComment.user_id == user.id)
+    return [fields(row, "id", "user_id", "body", "created_at") for row in db.scalars(query)]
+
+
+@router.post("/items/{item_id}/comments", status_code=201, dependencies=writes)
+def comment(item_id: int, data: CommentInput, user: User = user_dep, db: Session = db_dep):
+    item = get_item(db, user, item_id)
+    if (item.kind != "tema" or "estudiante" not in user_roles(db, user.id)
+            or not enrolled(db, item.section_id, user.id)):
+        raise HTTPException(403, "Solo un estudiante matriculado puede comentar su tema.")
+    now = int(time())
+    row = AcademicComment(item_id=item.id, user_id=user.id, body=data.body, created_at=now)
+    db.add(row)
+    for assigned in db.scalars(select(TeachingAssignment).where(TeachingAssignment.section_id == item.section_id)):
+        db.add(AcademicNotice(section_id=item.section_id, sender_id=user.id, recipient_id=assigned.user_id,
+                              source="estudiante", title=f"Comentario: {item.title}"[:160],
+                              body=data.body, created_at=now))
+    save(db)
+    return fields(row, "id", "body", "created_at")
+
+
+@router.get("/inbox")
+def inbox(user: User = user_dep, db: Session = db_dep):
+    query = select(AcademicNotice).order_by(AcademicNotice.created_at.desc(), AcademicNotice.id.desc())
+    if not is_admin(db, user):
+        query = query.where(AcademicNotice.recipient_id == user.id)
+    return [fields(row, "id", "section_id", "sender_id", "recipient_id", "source", "title", "body", "created_at")
+            for row in db.scalars(query.limit(250))]
+
+
+@router.post("/sections/{section_id}/notices", status_code=201, dependencies=writes)
+def announce(section_id: int, data: NoticeInput, user: User = user_dep, db: Session = db_dep):
+    course_access(db, user, section_id, True)
+    source = "administrador" if is_admin(db, user) else "profesor"
+    query = select(PilotEnrollment.user_id).join(User, User.id == PilotEnrollment.user_id).where(
+        PilotEnrollment.section_id == section_id, User.active == true())
+    if data.student_id is not None:
+        query = query.where(PilotEnrollment.user_id == data.student_id)
+    recipients = set(db.scalars(query))
+    if data.student_id is not None and not recipients:
+        fail_missing()
+    email_recipients = sorted(recipients)
+    if data.email and environ.get("ACADEMIC_EMAIL_ENABLED") != "true":
+        raise HTTPException(409, "El canal de correo académico está desactivado.")
+    if source == "administrador" and data.student_id is None:
+        recipients.update(db.scalars(select(TeachingAssignment.user_id).where(TeachingAssignment.section_id == section_id)))
+    for user_id in sorted(recipients):
+        db.add(AcademicNotice(section_id=section_id, sender_id=user.id, recipient_id=user_id,
+                              source=source, title=data.title, body=data.body, created_at=int(time())))
+    result = {"recipients": len(recipients)}
+    if data.email:
+        from .academic_email import enqueue_for
+
+        result["email_queued"] = enqueue_for(
+            db, f"academic:{uuid4().hex}", section_id, data.title, data.body, email_recipients,
+        )
+    save(db)
+    return result
+
+
+def student_record(db, user, item_id, student_id, kinds):
+    item = get_item(db, user, item_id, True)
+    if item.kind not in kinds or not enrolled(db, item.section_id, student_id):
+        fail_missing()
+    return item
+
+
+@router.put("/items/{item_id}/grades/{student_id}", dependencies=writes)
+def grade(item_id: int, student_id: int, data: GradeInput, user: User = user_dep, db: Session = db_dep):
+    student_record(db, user, item_id, student_id, {"tarea", "actividad", "examen", "evaluacion", "cuestionario"})
+    db.merge(AcademicGrade(item_id=item_id, user_id=student_id, **data.model_dump()))
+    save(db)
+    return data
+
+
+@router.get("/items/{item_id}/grades")
+def grades(item_id: int, user: User = user_dep, db: Session = db_dep):
+    item = get_item(db, user, item_id)
+    query = select(AcademicGrade).where(AcademicGrade.item_id == item.id)
+    if not can_teach(db, user, item.section_id):
+        query = query.where(AcademicGrade.user_id == user.id)
+    return [fields(row, "user_id", "score", "rubric", "feedback") for row in db.scalars(query)]
+
+
+@router.put("/items/{item_id}/attendance/{student_id}", dependencies=writes)
+def attendance(item_id: int, student_id: int, data: AttendanceInput, user: User = user_dep, db: Session = db_dep):
+    student_record(db, user, item_id, student_id, {"clase"})
+    db.merge(AcademicAttendance(item_id=item_id, user_id=student_id, status=data.status))
+    save(db)
+    return data
+
+
+@router.get("/items/{item_id}/attendance")
+def attendance_rows(item_id: int, user: User = user_dep, db: Session = db_dep):
+    item = get_item(db, user, item_id)
+    course_access(db, user, item.section_id, True)
+    return [fields(row, "user_id", "status") for row in db.scalars(select(AcademicAttendance).where(
+        AcademicAttendance.item_id == item.id))]
+
+
+@router.get("/sections/{section_id}/cover")
+def cover_state(section_id: int, user: User = user_dep, db: Session = db_dep):
+    course_access(db, user, section_id, True)
+    row = db.get(AcademicCover, section_id)
+    return fields(row, "proposed_url", "approved_url") if row else {}
+
+
+@router.put("/sections/{section_id}/cover", dependencies=writes)
+def propose_cover(section_id: int, data: CoverInput, user: User = user_dep, db: Session = db_dep):
+    course_access(db, user, section_id, True)
+    url = str(data.url)
+    if data.url.scheme != "https" or len(url) > 500:
+        raise HTTPException(422, "Usa una URL HTTPS de hasta 500 caracteres.")
+    row = db.get(AcademicCover, section_id) or AcademicCover(section_id=section_id)
+    row.proposed_url = url
+    db.add(row)
+    save(db)
+    return {"proposed_url": url}
+
+
+@router.post("/sections/{section_id}/cover/approve", dependencies=writes + [Depends(admin_only)])
+def approve_cover(section_id: int, db: Session = db_dep):
+    cover = db.get(AcademicCover, section_id)
+    if not cover or not cover.proposed_url:
+        fail_missing()
+    cover.approved_url = cover.proposed_url
+    cover.proposed_url = None
+    save(db)
+    return {"approved_url": cover.approved_url}
+
+
+@router.get("/items/{item_id}/file")
+def material(item_id: int, user: User = user_dep, db: Session = db_dep):
+    get_item(db, user, item_id)
+    attachment = db.get(AcademicFile, item_id)
+    if not attachment:
+        fail_missing()
+    return Response(attachment.data, media_type=attachment.media_type, headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(attachment.filename, safe=""),
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
+    })
+
+
+@router.put("/items/{item_id}/file", status_code=204, dependencies=writes)
+async def upload(item_id: int, request: Request, filename: str, user: User = user_dep, db: Session = db_dep):
+    item = get_item(db, user, item_id, True)
+    media_type = request.headers.get("content-type", "")
+    if (media_type not in FILE_TYPES or not 1 <= len(filename) <= 160
+            or any(ord(char) < 32 or char in "/\\" for char in filename)):
+        raise HTTPException(422, "Carga un PDF, PNG o JPEG con un nombre válido.")
+    buffer = bytearray()
+    async for chunk in request.stream():
+        if len(buffer) + len(chunk) > MAX_FILE_SIZE:
+            raise HTTPException(413, "El archivo supera 8 MB.")
+        buffer.extend(chunk)
+    if not buffer.startswith(FILE_TYPES[media_type]):
+        raise HTTPException(422, "El contenido del archivo no coincide con el formato.")
+    db.merge(AcademicFile(item_id=item.id, filename=filename, media_type=media_type, data=bytes(buffer)))
+    save(db)
+    return Response(status_code=204)
+
+
+@router.get("/items/{item_id}/submissions")
+def submissions(item_id: int, user: User = user_dep, db: Session = db_dep):
+    item = get_item(db, user, item_id)
+    query = select(AcademicSubmission).where(AcademicSubmission.item_id == item.id)
+    if not can_teach(db, user, item.section_id):
+        query = query.where(AcademicSubmission.user_id == user.id)
+    return [fields(row, "user_id", "body", "submitted_at") for row in db.scalars(query)]
+
+
+@router.post("/items/{item_id}/submissions", status_code=201, dependencies=writes)
+def submit_answer(item_id: int, data: CommentInput, user: User = user_dep, db: Session = db_dep):
+    item = get_item(db, user, item_id)
+    if (item.kind not in ASSESSMENTS or not item.published or "estudiante" not in user_roles(db, user.id)
+            or not enrolled(db, item.section_id, user.id)):
+        fail_missing()
+    if item.starts_at and time() > item.starts_at:
+        raise HTTPException(409, "Ya pasó el plazo de entrega.")
+    row = AcademicSubmission(item_id=item.id, user_id=user.id, body=data.body, submitted_at=int(time()))
+    db.add(row)
+    save(db)
+    return fields(row, "user_id", "body", "submitted_at")

@@ -95,21 +95,21 @@ def dispatch(db: Session, cloud: CloudSettings) -> int:
     candidates = db.execute(
         select(PilotNotice.id, PilotActivity.title, PilotActivity.due_on,
                PilotContact.number, PilotContact.opted_in, User.active,
-               UserRole.user_id, PilotEnrollment.user_id)
+               UserRole.user_id, PilotEnrollment.user_id, PilotActivity.enabled)
         .join(PilotActivity, PilotActivity.id == PilotNotice.activity_id)
         .join(User, User.id == PilotNotice.user_id)
         .outerjoin(PilotContact, PilotContact.user_id == User.id)
         .outerjoin(PilotEnrollment, and_(PilotEnrollment.user_id == User.id,
                                         PilotEnrollment.section_id == PilotActivity.section_id))
-        .outerjoin(UserRole, and_(UserRole.user_id == User.id, UserRole.role == "postulante"))
+        .outerjoin(UserRole, and_(UserRole.user_id == User.id, UserRole.role == "estudiante"))
         .where(PilotNotice.status == "pendiente").order_by(PilotNotice.id).limit(25)
     ).all()
     sent = 0
-    for notice_id, title, date, phone, consent, active, student, enrolled in candidates:
+    for notice_id, title, date, phone, consent, active, student, enrolled, enabled in candidates:
         cloud.require_active()
         number = (phone or "").removeprefix("+")
         eligible = bool(consent and active and student is not None and enrolled is not None
-                        and number in cloud.allowlist)
+                        and enabled and number in cloud.allowlist)
         claim = db.execute(update(PilotNotice).where(
             PilotNotice.id == notice_id, PilotNotice.status == "pendiente",
         ).values(status="procesando" if eligible else "cancelado"))
@@ -186,7 +186,7 @@ def handle_inbound(db: Session, cloud: CloudSettings, message: dict):
 
     user_id = db.scalar(
         select(PilotContact.user_id).join(User, User.id == PilotContact.user_id)
-        .join(UserRole, and_(UserRole.user_id == User.id, UserRole.role == "postulante"))
+        .join(UserRole, and_(UserRole.user_id == User.id, UserRole.role == "estudiante"))
         .where(PilotContact.number == "+" + number, User.active == true())
     )
     if user_id is None:

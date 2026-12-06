@@ -41,6 +41,10 @@ class PilotActivity(Base):
     title: Mapped[str] = mapped_column(Unicode(160))
     due_on: Mapped[date] = mapped_column(Date)
     reminder_on: Mapped[date] = mapped_column(Date, index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    academic_item_id: Mapped[int | None] = mapped_column(
+        ForeignKey("academic_items.id", name="fk_reminder_academic_item")
+    )
 
 
 class PilotNotice(Base):

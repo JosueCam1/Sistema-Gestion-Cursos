@@ -14,7 +14,7 @@ from .models import LoginSession, User, UserRole
 COOKIE_NAME = "portal_session"
 COOKIE_PATH = "/api/v1"
 SESSION_SECONDS = 8 * 60 * 60
-ROLES = ("administrador", "coordinador", "tutor", "postulante")
+ROLES = ("administrador", "profesor", "estudiante")
 password_hasher = PasswordHash.recommended()
 dummy_hash = password_hasher.hash("dummy-credential-never-accepted")
 session_cookie = APIKeyCookie(name=COOKIE_NAME, auto_error=False)
