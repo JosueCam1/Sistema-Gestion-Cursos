@@ -4,7 +4,8 @@ import {
   LayoutDashboard, LogOut, Menu, MessageCircle, Search, Send, Users,
 } from "lucide-react";
 import { GlobalSearchDialog } from "../components/floating/GlobalSearchDialog.jsx";
-import { Avatar, cx } from "../components/ui.jsx";
+import { ConnectedProfile, ProfileAvatar } from "./ConnectedProfile.jsx";
+import { cx } from "../components/ui.jsx";
 import { Screen, Section, SidePanel } from "../components/board/BoardPrimitives.jsx";
 import { ConnectedOverview } from "./ConnectedOverview.jsx";
 import { AcademicWorkspace } from "./AcademicWorkspace.jsx";
@@ -55,7 +56,7 @@ const subtitles = {
   perfil: "Consulta los datos de tu cuenta institucional.",
 };
 
-export function ConnectedShell({ profile, busy, error, onLogout, onSessionExpired }) {
+export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange, onSessionExpired }) {
   const available = Object.keys(links).filter((role) => profile.roles.includes(role));
   const [page, setPage] = useState("inicio");
   const [mobileNav, setMobileNav] = useState(false);
@@ -96,7 +97,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onSessionExpire
       <div className="brand-lockup"><span className="brand-mark" aria-label="Portal de maestrías">PM</span></div>
       <div className="sidebar-context"><span className="context-dot" /> PORTAL ACADÉMICO</div>
       <button type="button" className="reference-user-mark reference-user-profile-button"
-        aria-label={`Abrir perfil de ${profile.name}`} onClick={() => navigate("perfil")}>{initials}</button>
+        aria-label={`Abrir perfil de ${profile.name}`} onClick={() => navigate("perfil")}><ProfileAvatar profile={profile} initials={initials} /></button>
       <nav aria-label="Navegación principal" className="side-nav">
         {menu.map(([id, label, Icon]) => <button key={id} type="button"
           className={cx("nav-link", allowedPage === id && "active")}
@@ -107,7 +108,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onSessionExpire
         </button>)}
       </nav>
       <div className="sidebar-bottom"><div className="side-user">
-        <Avatar initials={initials} tone="violet" size="small" />
+        <ProfileAvatar profile={profile} initials={initials} />
         <div><strong>{profile.name}</strong><span>{titles[role]}</span></div>
         <button type="button" className="icon-button subtle" aria-label="Cerrar sesión"
           disabled={busy} onClick={onLogout}><LogOut size={16} /></button>
@@ -139,10 +140,9 @@ export function ConnectedShell({ profile, busy, error, onLogout, onSessionExpire
           </SidePanel>}>
           {allowedPage === "inicio" ? <ConnectedOverview key={role} role={role}
             onNavigate={navigate} onSessionExpired={onSessionExpired} /> :
-          allowedPage === "perfil" ? <Section marker="01" title="Datos de tu cuenta">
-            <dl><dt>Nombre</dt><dd>{profile.name}</dd><dt>Correo</dt><dd>{profile.email}</dd>
-              <dt>Roles de la cuenta</dt><dd>{available.map((key) => titles[key]).join(", ")}</dd></dl>
-          </Section> :
+          allowedPage === "perfil" ? <ConnectedProfile key={profile.id} profile={profile} initials={initials}
+            roles={available.map((key) => titles[key])} onProfileChange={onProfileChange}
+            onSessionExpired={onSessionExpired} /> :
           allowedPage === "programas" ? <div className="connected-board-pad"><ConnectedPrograms onSessionExpired={onSessionExpired} /></div> :
           allowedPage === "canales" ? <div className="connected-board-pad"><WhatsAppPilot staff={canManage} /></div> :
           <div className="connected-board-pad"><AcademicWorkspace key={role}

@@ -58,5 +58,5 @@ export function ConnectedPortal() {
   if (!profile) return <AuthScreen connected onLogin={login} busy={busy} error={error} />;
 
   return <ConnectedShell profile={profile} busy={busy} error={error}
-    onLogout={logout} onSessionExpired={expireSession} />;
+    onLogout={logout} onProfileChange={setProfile} onSessionExpired={expireSession} />;
 }
