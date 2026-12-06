@@ -118,12 +118,10 @@
 .connected-board .connected-stats { grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); }
 .connected-board .connected-overview-list { list-style: none; padding: 0; margin: 0 0 12px; }
 .connected-board .connected-overview-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; padding: .65rem 0; border-bottom: 1px solid #e9edf3; }
-.connected-board .connected-crumb { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; font-size: .85rem; }
-.connected-board .connected-role { display: flex; align-items: center; gap: .4rem; font-size: .8rem; }
-.connected-board .connected-role select { max-width: 100%; }
 .connected-board .whatsapp-pilot { margin-top: 0; }
 .connected-board .connected-programs { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 760px) {
   .connected-board.reference-board-view .mobile-menu { display: inline-flex !important; }
   .connected-board.reference-board-view .reference-convocation { display: none; }
+  .connected-board.reference-board-view .global-search { max-width: 60vw; }
 }

@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Search, X } from "lucide-react";
 import { ActionDialogSkeleton } from "./ActionDialogSkeleton.jsx";
 
-const categories = ["Todo", "Postulantes", "Programas", "Tutores"];
+const demoCategories = ["Todo", "Postulantes", "Programas", "Tutores"];
 
-export function GlobalSearchDialog({ open, items, onClose, onNavigate }) {
+export function GlobalSearchDialog({ open, items, onClose, onNavigate, connected = false }) {
   const ref = useRef(null);
+  const categories = connected ? ["Todo", "Secciones"] : demoCategories;
+  const placeholder = connected ? "Buscar secciones del portal" : "Busca postulantes, programas o tutores";
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("Todo");
   const [loading, setLoading] = useState(false);
@@ -14,7 +16,7 @@ export function GlobalSearchDialog({ open, items, onClose, onNavigate }) {
     const kind = item.kind || (item.route === "postulantes" ? "Postulantes" : item.route === "programas" ? "Programas" : "Tutores");
     return (category === "Todo" || kind === category) && `${item.title} ${item.detail}`.toLowerCase().includes(query.toLowerCase());
   }).slice(0, 10), [items, query, category]);
-  const groups = useMemo(() => categories.slice(1).map((name) => ({ name, items: results.filter((item) => (item.kind || (item.route === "postulantes" ? "Postulantes" : item.route === "programas" ? "Programas" : "Tutores")) === name) })).filter((group) => group.items.length), [results]);
+  const groups = useMemo(() => categories.slice(1).map((name) => ({ name, items: results.filter((item) => (item.kind || (item.route === "postulantes" ? "Postulantes" : item.route === "programas" ? "Programas" : "Tutores")) === name) })).filter((group) => group.items.length), [results, connected]);
 
   useEffect(() => {
     if (!open) {
@@ -38,7 +40,7 @@ export function GlobalSearchDialog({ open, items, onClose, onNavigate }) {
 
   return (
     <dialog ref={ref} className="floating-search-dialog" aria-label="Buscar en el portal" onClose={onClose} onClick={(event) => { if (event.target === ref.current) onClose(); }} onKeyDown={handleKeyDown}>
-      <div className="floating-search-input"><Search size={18} /><input value={query} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }} placeholder="Busca postulantes, programas o tutores" aria-label="Buscar postulantes, programas o tutores" /><kbd>Esc</kbd><button type="button" className="floating-icon-button" aria-label="Cerrar búsqueda" onClick={onClose}><X size={16} /></button></div>
+      <div className="floating-search-input"><Search size={18} /><input value={query} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }} placeholder={placeholder} aria-label={placeholder} /><kbd>Esc</kbd><button type="button" className="floating-icon-button" aria-label="Cerrar búsqueda" onClick={onClose}><X size={16} /></button></div>
       <nav className="floating-search-categories" aria-label="Filtrar resultados">{categories.map((item) => <button type="button" key={item} className={category === item ? "active" : ""} aria-pressed={category === item} onClick={() => { setCategory(item); setActiveIndex(0); }}>{item}</button>)}</nav>
       <div className="floating-search-results" aria-live="polite">{loading ? <ActionDialogSkeleton rows={3} /> : groups.length ? groups.map((group) => <section key={group.name}><h2>{group.name}</h2>{group.items.map((item) => {
         const index = results.indexOf(item);

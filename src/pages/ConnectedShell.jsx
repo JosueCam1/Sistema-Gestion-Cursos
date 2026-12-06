@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  Bell, BookOpen, CalendarDays, ChevronRight, ClipboardList, GraduationCap,
-  LayoutDashboard, LogOut, Menu, MessageCircle, Send, Users,
+  Bell, BookOpen, CalendarDays, ClipboardList, GraduationCap,
+  LayoutDashboard, LogOut, Menu, MessageCircle, Search, Send, Users,
 } from "lucide-react";
+import { GlobalSearchDialog } from "../components/floating/GlobalSearchDialog.jsx";
 import { Avatar, cx } from "../components/ui.jsx";
 import { Screen, Section, SidePanel } from "../components/board/BoardPrimitives.jsx";
 import { ConnectedOverview } from "./ConnectedOverview.jsx";
@@ -56,19 +57,32 @@ const subtitles = {
 
 export function ConnectedShell({ profile, busy, error, onLogout, onSessionExpired }) {
   const available = Object.keys(links).filter((role) => profile.roles.includes(role));
-  const [chosen, setChosen] = useState("");
   const [page, setPage] = useState("inicio");
   const [mobileNav, setMobileNav] = useState(false);
-  const role = available.includes(chosen) ? chosen : available[0];
+  const [searchOpen, setSearchOpen] = useState(false);
+  // The API uses administrator > teacher > student when a user has multiple roles.
+  const role = available[0];
   const menu = (links[role] ?? []).filter(([id]) => id !== "canales" || channelsEnabled);
   const allowedPage = menu.some(([id]) => id === page) || page === "perfil" ? page : "inicio";
   const title = menu.find(([id]) => id === allowedPage)?.[1] ?? "Mi perfil";
   const initials = profile.name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
   const canManage = role === "administrador";
 
+  useEffect(() => {
+    function shortcut(event) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (role) setSearchOpen(true);
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [role]);
+
   function navigate(next) {
     setPage(next);
     setMobileNav(false);
+    setSearchOpen(false);
   }
 
   if (!role) return <main className="connected-portal">
@@ -106,12 +120,9 @@ export function ConnectedShell({ profile, busy, error, onLogout, onSessionExpire
         <button type="button" className="mobile-menu icon-button" aria-label="Abrir menú"
           onClick={() => setMobileNav(true)}><Menu size={20} /></button>
         <div className="top-actions">
-          <div className="connected-crumb"><span>Portal académico</span><ChevronRight size={14} /><strong>{title}</strong></div>
-          {available.length > 1 && <label className="connected-role">Vista
-            <select value={role} onChange={(event) => { setChosen(event.target.value); navigate("inicio"); }}>
-              {available.map((key) => <option key={key} value={key}>{titles[key]}</option>)}
-            </select>
-          </label>}
+          <button type="button" className="global-search" onClick={() => setSearchOpen(true)}>
+            <Search size={16} /><span>Buscar secciones del portal</span><kbd>Ctrl K</kbd>
+          </button>
           <button type="button" className="icon-button" aria-label="Ver avisos"
             onClick={() => navigate("avisos")}><Bell size={18} /></button>
           <span className="reference-convocation">{titles[role]}</span>
@@ -140,5 +151,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onSessionExpire
         </Screen>
       </main>
     </div>
+    <GlobalSearchDialog connected open={searchOpen} onClose={() => setSearchOpen(false)} onNavigate={navigate}
+      items={menu.map(([route, label]) => ({ route, title: label, detail: subtitles[route] ?? intro[role], kind: "Secciones" }))} />
   </div>;
 }
