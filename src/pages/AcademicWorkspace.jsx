@@ -69,11 +69,12 @@ function ItemEditor({ item, topics, onSave }) {
   </Form>;
 }
 
-export function AcademicWorkspace({ profile, onSessionExpired }) {
+export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
   const admin = profile.roles.includes("administrador");
   const teacher = profile.roles.includes("profesor");
   const staff = admin || teacher;
-  const [page, setPage] = useState("cursos");
+  const [localPage, setPage] = useState("cursos");
+  const page = activePage ?? localPage;
   const [sectionId, setSectionId] = useState("");
   const [sections, setSections] = useState([]);
   const [items, setItems] = useState([]);
@@ -130,6 +131,12 @@ export function AcademicWorkspace({ profile, onSessionExpired }) {
     }
     return () => { current = false; };
   }, [staff, sectionId, revision]);
+
+  useEffect(() => {
+    setDetail(null);
+    setError("");
+    setMessage("");
+  }, [activePage]);
 
   async function act(action, success = "Cambios guardados.") {
     setBusy(true);
@@ -206,13 +213,13 @@ export function AcademicWorkspace({ profile, onSessionExpired }) {
     return (!from || (day >= from && day <= dateEnd)) && (!source || notice.source === source);
   }), (notice) => dayKey.format(epoch(notice.created_at)));
 
-  return <div className="academic-workspace">
-    <nav className="academic-sidebar" aria-label="Panel académico">
+  return <div className={activePage ? "academic-workspace academic-embedded" : "academic-workspace"}>
+    {!activePage && <nav className="academic-sidebar" aria-label="Panel académico">
       {menus.map(([key, label]) => <button key={key} type="button" className="button button-light"
         aria-current={page === key ? "page" : undefined} onClick={() => changePage(key)}>{label}</button>)}
-    </nav>
+    </nav>}
     <section className="academic-content">
-      <h2>{menus.find(([key]) => key === page)?.[1]}</h2>
+      {!activePage && <h2>{menus.find(([key]) => key === page)?.[1]}</h2>}
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
       <fieldset disabled={busy} className="academic-fields">

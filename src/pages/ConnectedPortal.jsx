@@ -1,15 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { AuthScreen } from "./AuthScreen.jsx";
 import { portalApi } from "../services/portalApi.js";
-import { WhatsAppPilot } from "./WhatsAppPilot.jsx";
-import { AcademicWorkspace } from "./AcademicWorkspace.jsx";
-import { ConnectedPrograms } from "./coordinator/ConnectedPrograms.jsx";
 
-const roleLabels = {
-  administrador: "Administrador",
-  profesor: "Profesor",
-  estudiante: "Estudiante",
-};
+import { ConnectedShell } from "./ConnectedShell.jsx";
 
 export function ConnectedPortal() {
   const [profile, setProfile] = useState(null);
@@ -64,23 +57,6 @@ export function ConnectedPortal() {
 
   if (!profile) return <AuthScreen connected onLogin={login} busy={busy} error={error} />;
 
-  const canManagePrograms = profile.roles.includes("administrador");
-  return (
-    <main className="connected-portal">
-      <header className="connected-header">
-        <div>
-          <h1>Portal académico</h1>
-          <p>{profile.name} · {profile.roles.map((role) => roleLabels[role] ?? role).join(", ")}</p>
-        </div>
-        <button className="button button-light" type="button" disabled={busy} onClick={logout}>Cerrar sesión</button>
-      </header>
-      {error && <p role="alert">{error}</p>}
-      <AcademicWorkspace profile={profile} onSessionExpired={expireSession} />
-      {canManagePrograms && <details><summary>Catálogo de programas</summary>
-        <ConnectedPrograms onSessionExpired={expireSession} />
-      </details>}
-      {import.meta.env.VITE_WHATSAPP_PILOT === "true" &&
-        (canManagePrograms || profile.roles.includes("estudiante")) && <WhatsAppPilot staff={canManagePrograms} />}
-    </main>
-  );
+  return <ConnectedShell profile={profile} busy={busy} error={error}
+    onLogout={logout} onSessionExpired={expireSession} />;
 }

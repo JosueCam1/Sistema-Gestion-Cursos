@@ -111,3 +111,17 @@
   .academic-workspace { grid-template-columns: minmax(0, 1fr); }
   .academic-sidebar { grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); }
 }
+
+/* Live content uses the reference dashboard instead of a second sidebar. */
+.connected-board .connected-board-pad { padding: 16px 18px; overflow-wrap: anywhere; }
+.connected-board .academic-embedded { display: block; margin: 0; }
+.connected-board .connected-shortcuts { display: flex; flex-wrap: wrap; gap: .65rem; }
+.connected-board .connected-crumb { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; font-size: .85rem; }
+.connected-board .connected-role { display: flex; align-items: center; gap: .4rem; font-size: .8rem; }
+.connected-board .connected-role select { max-width: 100%; }
+.connected-board .whatsapp-pilot { margin-top: 0; }
+.connected-board .connected-programs { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 760px) {
+  .connected-board.reference-board-view .mobile-menu { display: inline-flex !important; }
+  .connected-board.reference-board-view .reference-convocation { display: none; }
+}
