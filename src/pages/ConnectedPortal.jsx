@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { GraduationCap } from "lucide-react";
+import { AuthScreen } from "./AuthScreen.jsx";
 import { portalApi } from "../services/portalApi.js";
 import { WhatsAppPilot } from "./WhatsAppPilot.jsx";
 import { AcademicWorkspace } from "./AcademicWorkspace.jsx";
@@ -62,38 +62,7 @@ export function ConnectedPortal() {
 
   if (!sessionReady) return <p role="status">Comprobando sesión…</p>;
 
-  if (!profile) {
-    return (
-      <main className="auth-shell">
-        <section className="auth-visual">
-          <div className="brand-lockup">
-            <span className="brand-mark"><GraduationCap size={21} /></span>
-            <span className="brand-name">impulso<span>posgrados</span></span>
-          </div>
-          <div className="auth-visual-content"><h1>Portal académico</h1></div>
-        </section>
-        <section className="auth-form-side">
-          <div className="auth-form-card">
-            <h2>Inicia sesión</h2>
-            <form className="auth-form" onSubmit={login}>
-              <label className="field">
-                <span>Correo institucional</span>
-                <input name="email" type="email" autoComplete="username" maxLength={254} required />
-              </label>
-              <label className="field">
-                <span>Contraseña</span>
-                <input name="password" type="password" autoComplete="current-password" maxLength={256} required />
-              </label>
-              {error && <p role="alert">{error}</p>}
-              <button className="button button-primary" disabled={busy} type="submit">
-                {busy ? "Ingresando…" : "Ingresar"}
-              </button>
-            </form>
-          </div>
-        </section>
-      </main>
-    );
-  }
+  if (!profile) return <AuthScreen connected onLogin={login} busy={busy} error={error} />;
 
   const canManagePrograms = profile.roles.includes("administrador");
   return (

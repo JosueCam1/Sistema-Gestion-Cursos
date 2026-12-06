@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { ArrowRight, CheckCircle2, GraduationCap, Info } from "lucide-react";
 
-export function AuthScreen({ onLogin, notify }) {
+export function AuthScreen({ onLogin, notify, connected = false, busy = false, error = "" }) {
   const [view, setView] = useState("login");
   const [demoRole, setDemoRole] = useState("coordinador");
   function submit(e) {
     e.preventDefault();
+    if (connected) { if (!busy) onLogin(e); return; }
     if (view === "recover") {
       notify("Si el correo está registrado, recibirá instrucciones.");
       setView("login");
@@ -89,7 +90,9 @@ export function AuthScreen({ onLogin, notify }) {
               <input
                 required
                 type="email"
-                autoComplete="email"
+                name="email"
+                maxLength={254}
+                autoComplete={connected ? "username" : "email"}
                 placeholder="nombre@institucion.edu.ec"
               />
             </label>
@@ -99,15 +102,17 @@ export function AuthScreen({ onLogin, notify }) {
                 <input
                   required
                   type="password"
+                  name="password"
+                  maxLength={256}
                   autoComplete={
                     view === "login" ? "current-password" : "new-password"
                   }
                   placeholder="Ingresa tu contraseña"
-                  minLength="8"
+                  minLength={connected ? undefined : 8}
                 />
               </label>
             )}
-            {view === "login" && (
+            {!connected && view === "login" && (
               <button
                 className="auth-forgot"
                 type="button"
@@ -116,11 +121,13 @@ export function AuthScreen({ onLogin, notify }) {
                 ¿Olvidaste tu contraseña?
               </button>
             )}
+            {connected && error && <p role="alert">{error}</p>}
             <button
+              disabled={connected && busy}
               className="button button-primary button-full auth-submit"
               type="submit"
             >
-              {view === "login"
+              {connected && busy ? "Ingresando…" : view === "login"
                 ? "Iniciar sesión"
                 : view === "recover"
                   ? "Enviar instrucciones"
@@ -128,6 +135,7 @@ export function AuthScreen({ onLogin, notify }) {
               <ArrowRight size={16} />
             </button>
           </form>
+          {connected ? <p className="auth-demo-note"><Info size={14} /> Usa la cuenta que te asignó coordinación.</p> : <>
           <div className="auth-switch">
             {view === "login" ? (
               <>
@@ -166,6 +174,7 @@ export function AuthScreen({ onLogin, notify }) {
               <small>Acceso local de prueba; no requiere una cuenta real.</small>
             </div>
           )}
+          </>}
         </div>
         <footer className="auth-footer">
           © 2026 Impulso · Ayuda y privacidad
