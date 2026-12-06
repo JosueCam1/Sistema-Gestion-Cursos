@@ -1,3 +1,4 @@
+import { PortalLoading } from "../components/ui/PortalLoading.jsx";
 import { usePortalLanguage } from "../services/portalLanguage.jsx";
 import { useEffect, useState } from "react";
 import { MetricCard } from "../components/coordinator/MetricCard.jsx";
@@ -32,7 +33,7 @@ export function ConnectedOverview({ role, onNavigate, onSessionExpired }) {
       setError(""); setRefresh((previous) => previous + 1);
     }}>{t("Reintentar")}</button>
   </Section>;
-  if (!data) return <Section marker="01" title={t("Resumen")}><p role="status">{t("Cargando tus datos…")}</p></Section>;
+  if (!data) return <Section marker="01" title={t("Resumen")}><PortalLoading metrics /></Section>;
   const { metrics, upcoming } = data;
   const stats = role === "administrador" ? [
     ["Programas", metrics.programs, "programas"],

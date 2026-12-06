@@ -171,3 +171,15 @@
 .portal-file-selection { display: flex; align-items: center; gap: .65rem; padding: .55rem; border: 1px solid #dce3f0; border-radius: .65rem; }
 .portal-file-selection span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .portal-file-selection img { width: 3rem; height: 3rem; object-fit: cover; border-radius: .4rem; }
+
+.academic-fields[hidden] { display: none; }
+.portal-placeholder-grid, .portal-placeholder-list { display: grid; gap: .65rem; }
+.portal-placeholder-grid { grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); }
+.portal-placeholder-card { border: 1px solid #e2e7f2; background: #f8faff; border-radius: .65rem; padding: .85rem; }
+.portal-placeholder-card span { display: block; border-radius: .35rem; background: #e3eaf7; width: 48%; height: .78rem; }
+.portal-placeholder-card span + span { width: 72%; height: .55rem; margin-top: .65rem; }
+.portal-placeholder-grid span:first-child { width: 2.35rem; height: 1.3rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .portal-placeholder-card span { animation: portal-placeholder-pulse 1.65s ease-in-out infinite alternate; }
+  @keyframes portal-placeholder-pulse { to { opacity: .64; } }
+}

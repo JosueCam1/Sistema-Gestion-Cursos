@@ -1,3 +1,4 @@
+import { PortalLoading } from "../components/ui/PortalLoading.jsx";
 import { PortalFilePicker, materialTypes } from "../components/ui/PortalFilePicker.jsx";
 import { usePortalLanguage } from "../services/portalLanguage.jsx";
 import { useEffect, useState } from "react";
@@ -99,7 +100,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
   const [from, setFrom] = useState("");
   const [period, setPeriod] = useState("día");
   const [source, setSource] = useState("");
-  const [loadingContent, setLoadingContent] = useState(false);
+  const [loadingContent, setLoadingContent] = useState(true);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -236,8 +237,8 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
       {!activePage && <h2>{t(menus.find(([key]) => key === page)?.[1])}</h2>}
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{t(message)}</p>}
-      {loadingContent && <p role="status">{t("Cargando tus datos…")}</p>}
-      <fieldset disabled={busy || loadingContent} aria-busy={loadingContent} className="academic-fields">
+      {loadingContent && <PortalLoading />}
+      <fieldset disabled={busy || loadingContent} aria-busy={loadingContent} hidden={loadingContent} className="academic-fields">
         {["cursos", "personas", "envio", ...(staff ? ["calendario"] : [])].includes(page) &&
           <label className="field"><span>{t("Curso y paralelo")}</span>
             <select value={sectionId} onChange={(event) => chooseCourse(event.target.value)}>
