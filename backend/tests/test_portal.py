@@ -1,4 +1,5 @@
 import os
+from io import BytesIO
 from time import time
 from uuid import uuid4
 
@@ -6,6 +7,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
@@ -30,7 +32,7 @@ def portal(monkeypatch, tmp_path):
     with TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN}) as client:
         with Session(app.state.engine) as db, db.begin():
             accounts = {}
-            for role in ("administrador", "profesor"):
+            for role in ("administrador", "profesor", "estudiante"):
                 user = User(email=f"{role}-{suffix}@example.com", name="Cuenta ficticia",
                             password_hash=password_hash)
                 db.add(user)
@@ -109,3 +111,63 @@ def test_login_attempts_are_limited(portal):
     response = login(client, accounts["profesor"][1])
     assert response.status_code == 429
     assert response.headers["Retry-After"] == "60"
+
+
+@pytest.mark.parametrize("role", ["profesor", "estudiante"])
+def test_profile_preferences_are_self_service_but_identity_is_not(portal, role):
+    client, _, accounts, _ = portal
+    user_id, email = accounts[role]
+    endpoint = "/api/v1/users/me"
+    assert client.patch(endpoint, json={"locale": "en"}).status_code == 401
+    assert login(client, email).json()["locale"] == "es"
+    assert client.patch(endpoint, json={"locale": "en"}, headers={"Origin": "https://other.test"}).status_code == 403
+    assert client.patch(endpoint, json={"name": "Otro nombre", "locale": "en"}).status_code == 403
+    assert client.patch(endpoint, json={"email": "otro@example.com"}).status_code == 403
+    assert client.patch(endpoint, json={"role": "administrador"}).status_code == 422
+    assert client.patch(endpoint, json={"locale": "zz"}).status_code == 422
+    assert client.get(endpoint).json()["locale"] == "es"
+    assert client.put(f"/api/v1/academic/users/{user_id}", json={
+        "name": "Otro nombre", "email": email, "role": role, "active": True,
+    }).status_code == 403
+    saved = client.patch(endpoint, json={"locale": "en"})
+    assert saved.status_code == 200 and saved.json()["locale"] == "en"
+    assert saved.json()["email"] == email and saved.json()["name"] == "Cuenta ficticia"
+    assert client.get(endpoint + "/avatar").status_code == 404
+    assert client.put(endpoint + "/avatar", content=b"not an image",
+                      headers={"Content-Type": "image/png"}).status_code == 422
+    assert client.put(endpoint + "/avatar", content=b"<svg/>",
+                      headers={"Content-Type": "image/svg+xml"}).status_code == 415
+    photo = BytesIO()
+    Image.new("RGB", (640, 400), "blue").save(photo, "JPEG")
+    uploaded = client.put(endpoint + "/avatar", content=photo.getvalue(),
+                          headers={"Content-Type": "image/jpeg"})
+    assert uploaded.status_code == 200 and uploaded.json()["avatar_version"]
+    assert login(client, email).json()["avatar_version"] == uploaded.json()["avatar_version"]
+    result = client.get(endpoint + "/avatar")
+    assert result.headers["content-type"] == "image/png"
+    assert result.headers["cache-control"] == "private, no-store"
+    assert Image.open(BytesIO(result.content)).size == (320, 200)
+    assert login(client, accounts["administrador"][1]).status_code == 200
+    assert client.get(endpoint + "/avatar").status_code == 404
+    assert login(client, email).json()["locale"] == "en"
+    assert client.delete(endpoint + "/avatar").json()["avatar_version"] is None
+    assert client.get(endpoint + "/avatar").status_code == 404
+
+
+def test_admin_can_edit_own_identity_and_other_profiles(portal):
+    client, _, accounts, suffix = portal
+    endpoint = "/api/v1/users/me"
+    admin_id, email = accounts["administrador"]
+    professor_id, professor_email = accounts["profesor"]
+    assert login(client, email).status_code == 200
+    assert client.patch(endpoint, json={"email": professor_email}).status_code == 409
+    new_email = f"nueva-{suffix.lower()}@example.com"
+    result = client.patch(endpoint, json={"name": "Administración de prueba", "email": new_email})
+    assert result.status_code == 200
+    assert result.json()["id"] == admin_id and result.json()["email"] == new_email
+    assert result.json()["roles"] == ["administrador"]
+    edited = client.put(f"/api/v1/academic/users/{professor_id}", json={
+        "name": "Docente de prueba", "email": professor_email, "role": "profesor", "active": True,
+    })
+    assert edited.status_code == 200 and edited.json()["name"] == "Docente de prueba"
+    assert login(client, new_email).json()["name"] == "Administración de prueba"

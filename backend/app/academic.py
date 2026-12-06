@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from .academic_models import (AcademicAttendance, AcademicComment, AcademicCover, AcademicGrade,
                               AcademicFile, AcademicItem, AcademicNotice, AcademicSubmission, TeachingAssignment)
-from .models import LoginSession, User, UserRole
+from .models import LoginSession, User, UserRole, UserPreferences
 from .security import current_user, db_session, password_hasher, require_origin, user_roles
 from .whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotSection
 
@@ -226,7 +226,7 @@ def remove_account(user_id: int, actor: User = Depends(admin_only), db: Session 
     user.name = "Cuenta eliminada"
     user.email = f"eliminada-{uuid4().hex}@example.invalid"
     user.password_hash = password_hasher.hash(uuid4().hex)
-    for model in (UserRole, TeachingAssignment, PilotEnrollment, LoginSession, PilotContact):
+    for model in (UserRole, TeachingAssignment, PilotEnrollment, LoginSession, PilotContact, UserPreferences):
         db.execute(delete(model).where(model.user_id == user_id))
     save(db)
     return Response(status_code=204)

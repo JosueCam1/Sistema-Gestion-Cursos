@@ -1,4 +1,4 @@
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Index, String, Unicode
+from sqlalchemy import BigInteger, Boolean, ForeignKey, Index, LargeBinary, String, Unicode
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -12,6 +12,15 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     name: Mapped[str] = mapped_column(Unicode(160))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class UserPreferences(Base):
+    __tablename__ = "user_preferences"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    locale: Mapped[str] = mapped_column(String(5), default="es")
+    avatar: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    avatar_version: Mapped[str | None] = mapped_column(String(32))
 
 
 class UserRole(Base):
