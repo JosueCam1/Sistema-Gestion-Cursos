@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from .models import User, UserRole
 from .security import db_session
 from .whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotInbound, PilotNotice
-from .whatsapp_pilot import assistant_reply, reminder_due_flag
+from .whatsapp_pilot import assistant_reply, contextual_reply, reminder_due_flag
 from .whatsapp_links import confirm_link
 
 router = APIRouter(prefix="/whatsapp/webhook", tags=["WhatsApp Cloud"])
@@ -224,7 +224,12 @@ def handle_inbound(db: Session, cloud: CloudSettings, message: dict):
         db.commit()
         reply = "Desactivamos tus avisos por WhatsApp. Puedes activarlos de nuevo desde el portal."
     else:
-        reply = assistant_reply(db, user_id, options.get(incoming, "ayuda"))
+        context = re.fullmatch(r"nora ([1-9][0-9]{0,9})", incoming)
+        item_id = int(context[1]) if context else None
+        if item_id is not None and item_id <= 2147483647:
+            reply = contextual_reply(db, user_id, item_id)
+        else:
+            reply = assistant_reply(db, user_id, options.get(incoming, "ayuda"))
 
     send_reply(cloud, number, reply)
 

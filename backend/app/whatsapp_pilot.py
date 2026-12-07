@@ -123,7 +123,8 @@ class Invite(BaseModel):
 
 
 class AssistantInput(BaseModel):
-    option: Literal["pendientes", "plazos", "tutor", "avisos", "ayuda"]
+    option: Literal["pendientes", "plazos", "tutor", "avisos", "ayuda", "detalle"]
+    item_id: int | None = Field(default=None, gt=0, le=2147483647)
 
 
 class LinkInput(BaseModel):
@@ -198,6 +199,16 @@ def student_contact(db: Session, user: User) -> PilotContact:
     return contact
 
 
+@router.get("/me/chat")
+def chat_entry(request: Request, user: User = Depends(require_student), db: Session = Depends(db_session)):
+    cloud = request.app.state.whatsapp_cloud
+    contact = db.get(PilotContact, user.id)
+    if not (cloud and cloud.active() and cloud.business_number and contact
+            and contact.number.removeprefix("+") in cloud.allowlist):
+        return {"url": None}
+    return {"url": f"https://wa.me/{cloud.business_number}"}
+
+
 @router.get("/me/link")
 def link_status(user: User = Depends(require_student), db: Session = Depends(db_session)):
     contact = db.get(PilotContact, user.id)
@@ -235,7 +246,32 @@ def save_consent(data: Consent, user: User = Depends(current_user), db: Session 
 def assistant(
     data: AssistantInput, user: User = Depends(require_student), db: Session = Depends(db_session),
 ):
+    if data.option == "detalle":
+        if data.item_id is None:
+            raise HTTPException(422, "Selecciona un tema o una asignación.")
+        return {"reply": contextual_reply(db, user.id, data.item_id)}
     return {"reply": assistant_reply(db, user.id, data.option)}
+
+
+def contextual_reply(db: Session, user_id: int, item_id: int) -> str:
+    item = db.execute(
+        select(AcademicItem.title, AcademicItem.kind, AcademicItem.starts_at, PilotSection.subject)
+        .join(PilotEnrollment, PilotEnrollment.section_id == AcademicItem.section_id)
+        .join(PilotSection, PilotSection.id == AcademicItem.section_id)
+        .where(AcademicItem.id == item_id, PilotEnrollment.user_id == user_id,
+               AcademicItem.kind.in_(ASSESSMENTS | {"tema"}), published_item(),
+               AcademicItem.deleted != true())
+    ).one_or_none()
+    if not item:
+        return "Ese tema o asignación no está disponible en tus cursos."
+    title, kind, starts_at, subject = item
+    reply = f"{subject}: «{title}»."
+    if kind in ASSESSMENTS and starts_at is not None:
+        local = datetime.fromtimestamp(starts_at, timezone(timedelta(hours=-5)))
+        reply += f" Fecha de entrega: {local:%d/%m/%Y %H:%M} (Ecuador)."
+    reply += "\nAbre esta actividad en el portal para ver sus indicaciones. Escribe 3 para consultar quién es tu tutor."
+    return reply
+
 
 
 def assistant_reply(db: Session, linked_user_id: int, option: str) -> str:

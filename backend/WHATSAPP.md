@@ -82,3 +82,11 @@ Los nombres de tablas con prefijo de piloto se conservan por compatibilidad.
 La vinculación permanece limitada a la lista autorizada y a 30 días; pasar del
 piloto a todos los estudiantes requiere un despliegue y revisión de privacidad,
 soporte y configuración de Meta, no quitar estas protecciones del piloto.
+
+En los detalles de un tema o asignación, **Consultar con NORA** abre el chat
+institucional con el comando `NORA <id>` ya escrito, sin enviarlo. El comando
+solo devuelve el título y el plazo aplicable de actividades publicadas
+en los paralelos del remitente verificado. No pone datos personales ni el
+contenido de la actividad en el enlace. En simulación o sin un número vinculado
+y habilitado, el atajo ofrece la consulta dentro del portal. El enlace
+`wa.me` usa la experiencia oficial de WhatsApp para teléfono o WhatsApp Web.

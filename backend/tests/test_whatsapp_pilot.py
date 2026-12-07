@@ -408,3 +408,45 @@ def test_assistant_uses_only_current_academic_records(client_factory):
         login(client, 2)
         assert "Nuevo plazo" not in reply("avisos")
         assert "Ejercicios" in reply("pendientes")
+
+
+def test_nora_chat_shortcut_and_context_respect_enrollment(client_factory, monkeypatch):
+    configure_cloud(monkeypatch, age_days=1)
+    monkeypatch.setenv("WHATSAPP_BUSINESS_NUMBER", "+12025550109")
+    sent = []
+
+    def fake_post(url, *, headers, json, timeout):
+        sent.append(json)
+        return httpx.Response(200, request=httpx.Request("POST", url), json={"messages": [{"id": "test-context"}]})
+
+    monkeypatch.setattr("app.whatsapp_cloud.httpx.post", fake_post)
+    with client_factory() as client:
+        chat = PILOT + "/me/chat"
+        assert client.get(chat).status_code == 401
+        login(client, 3)
+        assert client.get(chat).status_code == 403
+        section, = client.get("/api/v1/academic/sections").json()
+        creation = f"/api/v1/academic/sections/{section['id']}/items"
+        topic = client.post(creation, json={"title": "Tema contextual", "kind": "tema",
+                                           "body": "Texto para leer solo en el portal", "published": True}).json()
+        draft = client.post(creation, json={"title": "Borrador contextual", "kind": "tema",
+                                           "published": False}).json()
+        login(client, 1)
+        assert client.get(chat).json() == {"url": "https://wa.me/12025550109"}
+        uri = PILOT + "/me/assistant"
+        def detail(item):
+            reply = client.post(uri, json={"option": "detalle", "item_id": item["id"]})
+            assert reply.status_code == 200
+            return reply.json()["reply"]
+        assert "Tema contextual" in detail(topic)
+        assert "Texto para leer solo en el portal" not in detail(topic)
+        assert "Borrador contextual" not in detail(draft)
+        assert client.post(uri, json={"option": "detalle"}).status_code == 422
+
+        inbound = {"id": "wa-in-1", "from": NUMBER, "type": "text",
+                   "timestamp": str(int(time())), "text": {"body": f"NORA {topic['id']}"}}
+        assert webhook(client, messages=[inbound]).status_code == 200
+        assert len(sent) == 1 and "Tema contextual" in sent[0]["text"]["body"]
+        login(client, 2)
+        assert client.get(chat).json() == {"url": None}
+        assert "Tema contextual" not in detail(topic)
