@@ -1,5 +1,5 @@
 import { usePortalLanguage } from "../services/portalLanguage.jsx";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bell, BookOpen, CalendarDays, ClipboardList, GraduationCap,
   LayoutDashboard, LogOut, Menu, MessageCircle, Search, Send, Users,
@@ -12,6 +12,8 @@ import { ConnectedOverview } from "./ConnectedOverview.jsx";
 import { AcademicWorkspace } from "./AcademicWorkspace.jsx";
 import { ConnectedPrograms } from "./coordinator/ConnectedPrograms.jsx";
 import { WhatsAppPilot } from "./WhatsAppPilot.jsx";
+import { NoraShortcut } from "../components/ui/NoraShortcut.jsx";
+import { whatsappPilotRequest } from "../services/whatsappPilotApi.js";
 
 const channelsEnabled = import.meta.env.VITE_WHATSAPP_PILOT === "true";
 const links = {
@@ -63,6 +65,11 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
   const [page, setPage] = useState("inicio");
   const [mobileNav, setMobileNav] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [noraContext, setNoraContext] = useState(null);
+  const [noraChat, setNoraChat] = useState(null);
+  const menuTrigger = useRef(null);
+  const navRef = useRef(null);
+  const mainHeading = useRef(null);
   // The API uses administrator > teacher > student when a user has multiple roles.
   const role = available[0];
   const menu = (links[role] ?? []).filter(([id]) => id !== "canales" || role === "estudiante" || channelsEnabled);
@@ -72,21 +79,45 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
   const canManage = role === "administrador";
 
   useEffect(() => {
+    if (role !== "estudiante" || allowedPage === "canales") return;
+    let current = true;
+    whatsappPilotRequest("/me/chat").then(({ url }) => {
+      if (current) setNoraChat(url);
+    }).catch(() => { if (current) setNoraChat(null); });
+    return () => { current = false; };
+  }, [role, allowedPage, profile.id]);
+
+  useEffect(() => {
+    if (mobileNav) (navRef.current?.querySelector('[aria-current="page"]') ?? navRef.current?.querySelector(".nav-link"))?.focus();
+  }, [mobileNav]);
+
+  function closeMobileNav() {
+    setMobileNav(false);
+    menuTrigger.current?.focus();
+  }
+
+  useEffect(() => {
     function shortcut(event) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         if (role) setSearchOpen(true);
       }
-      if (event.key === "Escape") setMobileNav(false);
+      if (event.key === "Escape" && mobileNav) closeMobileNav();
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [role]);
+  }, [role, mobileNav]);
 
-  function navigate(next) {
+  function navigate(next, context = null) {
+    setNoraContext(next === "canales" ? context : null);
     setPage(next);
     setMobileNav(false);
     setSearchOpen(false);
+    if (mobileNav) mainHeading.current?.focus();
+  }
+
+  function openNora(item) {
+    navigate("canales", item?.id ?? null);
   }
 
   if (!role) return <main className="connected-portal">
@@ -101,7 +132,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
       <div className="sidebar-context"><span className="context-dot" /> {t("PORTAL ACADÉMICO")}</div>
       <button type="button" className="reference-user-mark reference-user-profile-button"
         aria-label={t("Abre el perfil de") + " " + profile.name} onClick={() => navigate("perfil")}><ProfileAvatar profile={profile} initials={initials} /></button>
-      <nav aria-label={t("Navegación principal")} className="side-nav">
+      <nav aria-label={t("Navegación principal")} className="side-nav" ref={navRef}>
         {menu.map(([id, label, Icon]) => <button key={id} type="button"
           className={cx("nav-link", allowedPage === id && "active")}
           aria-current={allowedPage === id ? "page" : undefined} title={t(label)}
@@ -118,10 +149,10 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
       </div></div>
     </aside>
     {mobileNav && <button type="button" className="sidebar-backdrop" aria-label={t("Cerrar menú")}
-      onClick={() => setMobileNav(false)} />}
+      onClick={closeMobileNav} />}
     <div className="workspace">
       <header className="topbar">
-        <button type="button" className="mobile-menu icon-button" aria-label={t("Abrir menú")} aria-controls="portal-navigation" aria-expanded={mobileNav}
+        <button type="button" className="mobile-menu icon-button" aria-label={t("Abrir menú")} aria-controls="portal-navigation" aria-expanded={mobileNav} ref={menuTrigger}
           onClick={() => setMobileNav(true)}><Menu size={20} /></button>
         <div className="top-actions">
           <button type="button" className="global-search" onClick={() => setSearchOpen(true)}>
@@ -132,13 +163,15 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
           <span className="reference-convocation">{t(titles[role])}</span>
         </div>
       </header>
-      <main id="main-content" className="main-content" tabIndex={-1}>
+      <main id="main-content" className="main-content" tabIndex={-1} ref={mainHeading}>
         {error && <p role="alert">{error}</p>}
         <Screen title={title} subtitle={t(allowedPage === "inicio" ? intro[role] : subtitles[allowedPage])}
           aside={<SidePanel title={t("Mi cuenta")} subtitle={t(titles[role])}>
-            <div className="connected-board-pad"><strong>{profile.name}</strong>
-              <p>{profile.email}</p>
+            <div className="connected-board-pad connected-account">
+              <div className="connected-account-identity"><ProfileAvatar profile={profile} initials={initials} />
+                <div><strong>{profile.name}</strong><p>{profile.email}</p></div></div>
               <button className="button button-light" type="button" onClick={() => navigate("perfil")}>{t("Ver perfil")}</button>
+              {role === "estudiante" && <NoraShortcut chatUrl={noraChat} onOpen={openNora} />}
             </div>
           </SidePanel>}>
           {allowedPage === "inicio" ? <ConnectedOverview key={role} role={role}
@@ -147,9 +180,10 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
             roles={available.map((key) => t(titles[key]))} onProfileChange={onProfileChange}
             onSessionExpired={onSessionExpired} /> :
           allowedPage === "programas" ? <div className="connected-board-pad"><ConnectedPrograms onSessionExpired={onSessionExpired} /></div> :
-          allowedPage === "canales" ? <div className="connected-board-pad"><WhatsAppPilot staff={canManage} onSessionExpired={onSessionExpired} /></div> :
+          allowedPage === "canales" ? <div className="connected-board-pad"><WhatsAppPilot staff={canManage} contextItemId={noraContext} onSessionExpired={onSessionExpired} /></div> :
           <div className="connected-board-pad"><AcademicWorkspace key={role}
             profile={{ ...profile, roles: [role] }} activePage={allowedPage}
+            noraChat={noraChat} onOpenNora={openNora}
             onSessionExpired={onSessionExpired} /></div>}
         </Screen>
       </main>

@@ -3,6 +3,7 @@ import { PortalLoading } from "../components/ui/PortalLoading.jsx";
 import { PortalFilePicker, materialTypes } from "../components/ui/PortalFilePicker.jsx";
 import { usePortalLanguage } from "../services/portalLanguage.jsx";
 import { useEffect, useRef, useState } from "react";
+import { NoraShortcut } from "../components/ui/NoraShortcut.jsx";
 import { apiRequest } from "../services/apiClient.js";
 
 const assessmentKinds = ["tarea", "actividad", "cuestionario", "examen", "evaluacion"];
@@ -82,7 +83,7 @@ function ItemEditor({ item, topics, onSave }) {
   </Form>;
 }
 
-export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
+export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraChat, onOpenNora }) {
   const { locale, t } = usePortalLanguage();
   const toast = usePortalToast();
   const admin = profile.roles.includes("administrador");
@@ -95,6 +96,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
   const [items, setItems] = useState([]);
   const [members, setMembers] = useState([]);
   const [accounts, setAccounts] = useState([]);
+  const [accountSearch, setAccountSearch] = useState("");
   const [cover, setCover] = useState({});
   const [inbox, setInbox] = useState([]);
   const [detail, setDetail] = useState(null);
@@ -221,15 +223,24 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
   const selectedItem = items.find((item) => item.id === detail?.id);
   const canEditItem = selectedItem && (admin || (teacher && selectedItem.author_id === profile.id));
   const students = members.filter((row) => row.role === "estudiante");
+  const normalized = (value) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const accountRows = accounts.filter((account) => account.roles.length &&
+    normalized(account.name + " " + account.email).includes(normalized(accountSearch.trim())));
+  const assignments = items.filter((item) => assessmentKinds.includes(item.kind))
+    .sort((a, b) => (a.starts_at ?? Infinity) - (b.starts_at ?? Infinity) || a.id - b.id);
+  const helpWith = (item) => !staff && onOpenNora && (item.kind === "tema" || assessmentKinds.includes(item.kind));
   const menus = [["cursos", "Cursos"], ["calendario", "Calendario"], ["avisos", "Notificaciones"],
     ["tareas", "Asignaciones"], ...(staff ? [["envio", "Enviar avisos"], ["personas", "Estudiantes"]] : []),
     ...(admin ? [["cuentas", "Cuentas"]] : [])];
   const dateEnd = from && period === "semana" ? dayKey.format(new Date(Date.parse(from + "T12:00:00-05:00") + 6 * 86400000)) : from;
 
   function itemButton(item) {
-    return <button type="button" className="button button-light" onClick={() => openItem(item)}>
-      {item.title} · {t(categories[item.kind])}{item.starts_at ? ` · ${dateLabel(locale).format(epoch(item.starts_at))}` : ""}
-      {staff && !item.published ? " · " + t("Suspendida o borrador") : ""}
+    const marker = staff ? (item.published ? "Publicada" : "Suspendida o borrador") : null;
+    return <button type="button" className="button button-light academic-item-button" onClick={() => openItem(item)}>
+      <span className="academic-item-copy"><strong>{item.title}</strong>
+        <small>{t(categories[item.kind])}{item.starts_at ? ` · ${dateLabel(locale).format(epoch(item.starts_at))}` : ""}</small>
+      </span>
+      {marker && <span className="portal-status" data-muted={!item.published}>{t(marker)}</span>}
     </button>;
   }
 
@@ -260,6 +271,9 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
               {sections.map((row) => <option key={row.id} value={row.id}>{row.subject} · {row.section} · {row.term}</option>)}
             </select>
           </label>}
+
+        {["cursos", "personas", "envio"].includes(page) && !section &&
+          <p className="portal-empty">{t(sections.length ? "Selecciona un paralelo para continuar." : "No hay paralelos disponibles.")}</p>}
 
         {page === "cursos" && <>
           {admin && <details><summary>{t("Crear curso y paralelo")}</summary>
@@ -327,8 +341,11 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
               act(() => request(selectionPath + "/items", "POST", data))} />
           </details>}
 
-        {page === "tareas" && <ul>{items.filter((item) => assessmentKinds.includes(item.kind))
-          .map((item) => <li key={item.id}>{itemButton(item)}</li>)}</ul>}
+        {page === "tareas" && (assignments.length ? <ul className="academic-assignment-list">
+          {assignments.map((item) => <li key={item.id}>
+            {itemButton(item)}
+            <small>{sections.find((row) => row.id === item.section_id)?.subject}</small>
+          </li>)}</ul> : <p className="portal-empty">{t("No hay asignaciones para mostrar.")}</p>)}
 
         {page === "avisos" && <>
           <div className="academic-filters">
@@ -374,8 +391,14 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
 
         {page === "cuentas" && admin && <>
           <details><summary>{t("Crear cuenta")}</summary><AccountForm onSave={(data) => act(() => request("/users", "POST", data))} /></details>
-          {accounts.filter((account) => account.roles.length).map((account) => <details key={account.id}>
-            <summary>{account.name} · {account.roles.map(t).join(", ")} · {account.active ? t("Activa") : t("Suspendida")}</summary>
+          <label className="field"><span>{t("Buscar usuarios por nombre o correo")}</span>
+            <input type="search" value={accountSearch} onChange={(event) => setAccountSearch(event.target.value)} /></label>
+          {!accountRows.length && <p className="portal-empty">{t("No hay usuarios que coincidan.")}</p>}
+          {accountRows.map((account) => <details key={account.id} className="academic-account-row">
+            <summary><strong>{account.name}</strong> · <span>{account.roles.map(t).join(", ")}</span>
+              {" "}<span className="portal-status" data-muted={!account.active}>{account.active ? t("Activa") : t("Suspendida")}</span>
+              <small>{account.email}</small>
+            </summary>
             <AccountForm key={JSON.stringify(account)} account={account}
               onSave={(data) => act(() => request(`/users/${account.id}`, "PUT", data))} />
             <Form label="Restablecer contraseña" onSave={(data) => act(() =>
@@ -391,8 +414,13 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
         </>}
 
         {selectedItem && <section className="card academic-detail" key={selectedItem.id}>
-          <button type="button" className="button button-light" onClick={closeDetail}>{t("Cerrar detalle")}</button>
-          <h3>{selectedItem.title}</h3>
+          <header className="academic-detail-header">
+            <div><small>{t(categories[selectedItem.kind])}</small><h3>{selectedItem.title}</h3></div>
+            <div className="academic-detail-actions">
+              {helpWith(selectedItem) && <NoraShortcut chatUrl={noraChat} item={selectedItem} onOpen={onOpenNora} disabled={busy} />}
+              <button type="button" className="button button-light" onClick={closeDetail}>{t("Cerrar detalle")}</button>
+            </div>
+          </header>
           <p className="whatsapp-pilot-reply">{selectedItem.body}</p>
           {selectedItem.has_file && <a href={`/api/v1/academic/items/${selectedItem.id}/file`}>{t("Descargar material")}</a>}
           {assessmentKinds.includes(selectedItem.kind) && <>

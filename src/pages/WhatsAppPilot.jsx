@@ -43,7 +43,7 @@ function Notices({ notices, onDelivery }) {
   );
 }
 
-export function WhatsAppPilot({ staff, onSessionExpired }) {
+export function WhatsAppPilot({ staff, contextItemId, onSessionExpired }) {
   const { locale, t } = usePortalLanguage();
   const [mode, setMode] = useState(null);
   const [sections, setSections] = useState([]);
@@ -83,6 +83,19 @@ export function WhatsAppPilot({ staff, onSessionExpired }) {
     const timer = setTimeout(() => setLink(null), Math.max(0, link.expires_at * 1000 - Date.now()));
     return () => clearTimeout(timer);
   }, [link]);
+
+  useEffect(() => {
+    if (staff || !contextItemId) return;
+    let current = true;
+    request("/me/assistant", "POST", { option: "detalle", item_id: contextItemId })
+      .then(({ reply }) => { if (current) setReply(reply); })
+      .catch((failure) => {
+        if (!current) return;
+        if (failure.status === 401) onSessionExpired();
+        else if (failure.status !== 404) setError(failure.message);
+      });
+    return () => { current = false; };
+  }, [staff, contextItemId, onSessionExpired]);
 
   async function act(action) {
     setError("");

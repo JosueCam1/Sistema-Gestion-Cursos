@@ -1,6 +1,7 @@
 import { PortalLoading } from "../components/ui/PortalLoading.jsx";
 import { usePortalLanguage } from "../services/portalLanguage.jsx";
 import { useEffect, useState } from "react";
+import { BookOpen, CalendarDays, ClipboardList, GraduationCap, Send, Users } from "lucide-react";
 import { MetricCard } from "../components/coordinator/MetricCard.jsx";
 import { Section } from "../components/board/BoardPrimitives.jsx";
 import { apiRequest } from "../services/apiClient.js";
@@ -8,6 +9,24 @@ import { apiRequest } from "../services/apiClient.js";
 const formatter = (locale) => new Intl.DateTimeFormat(locale === "en" ? "en-US" : "es-EC", {
   dateStyle: "medium", timeStyle: "short", timeZone: "America/Guayaquil",
 });
+
+const quickLinks = {
+  administrador: [
+    ["Programas", "Gestiona la oferta académica.", "programas", GraduationCap],
+    ["Usuarios", "Administra cuentas y accesos.", "cuentas", Users],
+    ["Estudiantes", "Asigna cuentas a sus paralelos.", "personas", BookOpen],
+  ],
+  profesor: [
+    ["Mis cursos", "Organiza temas y materiales.", "cursos", BookOpen],
+    ["Agenda", "Revisa tus próximas clases.", "calendario", CalendarDays],
+    ["Enviar avisos", "Comunícate con tus paralelos.", "envio", Send],
+  ],
+  estudiante: [
+    ["Mis cursos", "Encuentra tus temas y materiales.", "cursos", BookOpen],
+    ["Mis entregas", "Consulta tus asignaciones.", "tareas", ClipboardList],
+    ["Plazos", "Revisa las próximas fechas.", "calendario", CalendarDays],
+  ],
+};
 
 export function ConnectedOverview({ role, onNavigate, onSessionExpired }) {
   const { locale, t } = usePortalLanguage();
@@ -58,7 +77,16 @@ export function ConnectedOverview({ role, onNavigate, onSessionExpired }) {
           tone="neutral" onClick={() => onNavigate(route)} />)}
       </div>
     </Section>
-    {role !== "administrador" && <Section marker="02" title={role === "profesor" ? t("Próximas actividades") : t("Próximas fechas")}>
+    <Section marker="02" title={t("Accesos rápidos")}>
+      <div className="connected-quick-links">
+        {quickLinks[role].map(([label, description, route, Icon]) =>
+          <button type="button" key={route} onClick={() => onNavigate(route)}>
+            <Icon size={19} aria-hidden="true" />
+            <span><strong>{t(label)}</strong><small>{t(description)}</small></span>
+          </button>)}
+      </div>
+    </Section>
+    {role !== "administrador" && <Section marker="03" title={role === "profesor" ? t("Próximas actividades") : t("Próximas fechas")}>
       {upcoming.length ? <ul className="connected-overview-list">
         {upcoming.map((item) => <li key={item.id}><div><strong>{item.title}</strong>
           <small>{item.subject} · {item.section}</small></div>
