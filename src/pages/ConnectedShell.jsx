@@ -12,7 +12,10 @@ import { ConnectedOverview } from "./ConnectedOverview.jsx";
 import { AcademicWorkspace } from "./AcademicWorkspace.jsx";
 import { ConnectedPrograms } from "./coordinator/ConnectedPrograms.jsx";
 import { WhatsAppPilot } from "./WhatsAppPilot.jsx";
+import { NativeAdmissions } from "./NativeAdmissions.jsx";
+import { apiRequest } from "../services/apiClient.js";
 import { NoraShortcut } from "../components/ui/NoraShortcut.jsx";
+import { PortalLoading } from "../components/ui/PortalLoading.jsx";
 import { whatsappPilotRequest } from "../services/whatsappPilotApi.js";
 
 const channelsEnabled = import.meta.env.VITE_WHATSAPP_PILOT === "true";
@@ -24,6 +27,7 @@ const links = {
     ["tareas", "Asignaciones", ClipboardList], ["avisos", "Notificaciones", Bell],
     ["envio", "Enviar avisos", Send], ["canales", "Canales", MessageCircle],
   ],
+  coordinador: [["admisiones", "Admisiones", GraduationCap]],
   profesor: [
     ["inicio", "Panel docente", LayoutDashboard], ["cursos", "Mis cursos", BookOpen],
     ["personas", "Estudiantes", Users], ["calendario", "Agenda", CalendarDays],
@@ -38,15 +42,18 @@ const links = {
 };
 const titles = {
   administrador: "Administrador",
+  coordinador: "Coordinador",
   profesor: "Profesor",
   estudiante: "Estudiante",
 };
 const intro = {
   administrador: "Coordina programas, administra cuentas y organiza los cursos y paralelos.",
+  coordinador: "Gestiona las convocatorias y el seguimiento de postulantes.",
   profesor: "Organiza tus clases, publica actividades y acompaña a tus estudiantes.",
   estudiante: "Consulta tus cursos, revisa los plazos y entrega las actividades de tus paralelos.",
 };
 const subtitles = {
+  admisiones: "Consulta y gestiona el proceso de admisión según tu rol.",
   programas: "Consulta y administra el catálogo de programas.",
   cursos: "Consulta contenidos, materiales y actividades por curso y paralelo.",
   personas: "Consulta los integrantes de los paralelos a los que tienes acceso.",
@@ -67,16 +74,28 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
   const [searchOpen, setSearchOpen] = useState(false);
   const [noraContext, setNoraContext] = useState(null);
   const [noraChat, setNoraChat] = useState(null);
+  const [nativeEnabled, setNativeEnabled] = useState(null);
   const menuTrigger = useRef(null);
   const navRef = useRef(null);
   const mainHeading = useRef(null);
   // The API uses administrator > teacher > student when a user has multiple roles.
   const role = available[0];
-  const menu = (links[role] ?? []).filter(([id]) => id !== "canales" || role === "estudiante" || channelsEnabled);
-  const allowedPage = menu.some(([id]) => id === page) || page === "perfil" ? page : "inicio";
+  const menu = nativeEnabled ? [["admisiones", "Admisiones", GraduationCap],
+    ...(role === "estudiante" ? [["canales", "WhatsApp", MessageCircle]] : [])]
+    : (links[role] ?? []).filter(([id]) => id !== "canales" || role === "estudiante" || channelsEnabled);
+  const allowedPage = menu.some(([id]) => id === page) || page === "perfil" ? page
+    : nativeEnabled || role === "coordinador" ? "admisiones" : "inicio";
   const title = t(menu.find(([id]) => id === allowedPage)?.[1] ?? "Mi perfil");
   const initials = profile.name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
   const canManage = role === "administrador";
+
+  useEffect(() => {
+    const controller = new AbortController();
+    apiRequest("/admissions/availability", {signal: controller.signal})
+      .then(({enabled}) => { if (!controller.signal.aborted) setNativeEnabled(enabled); })
+      .catch(() => { if (!controller.signal.aborted) setNativeEnabled(false); });
+    return () => controller.abort();
+  }, [profile.id]);
 
   useEffect(() => {
     if (role !== "estudiante" || allowedPage === "canales") return;
@@ -159,7 +178,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
             <Search size={16} /><span>{t("Buscar secciones del portal")}</span><kbd>Ctrl K</kbd>
           </button>
           <button type="button" className="icon-button" aria-label={t("Ver avisos")}
-            onClick={() => navigate("avisos")}><Bell size={18} /></button>
+            onClick={() => navigate(nativeEnabled || role === "coordinador" ? "admisiones" : "avisos")}><Bell size={18} /></button>
           <span className="reference-convocation">{t(titles[role])}</span>
         </div>
       </header>
@@ -174,13 +193,15 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
               {role === "estudiante" && <NoraShortcut chatUrl={noraChat} onOpen={openNora} />}
             </div>
           </SidePanel>}>
-          {allowedPage === "inicio" ? <ConnectedOverview key={role} role={role}
+          {nativeEnabled === null && allowedPage === "inicio" ? <PortalLoading metrics /> :
+          allowedPage === "inicio" ? <ConnectedOverview key={role} role={role}
             onNavigate={navigate} onSessionExpired={onSessionExpired} /> :
           allowedPage === "perfil" ? <ConnectedProfile key={profile.id} profile={profile} initials={initials}
             roles={available.map((key) => t(titles[key]))} onProfileChange={onProfileChange}
             onSessionExpired={onSessionExpired} /> :
           allowedPage === "programas" ? <div className="connected-board-pad"><ConnectedPrograms onSessionExpired={onSessionExpired} /></div> :
-          allowedPage === "canales" ? <div className="connected-board-pad"><WhatsAppPilot staff={canManage} contextItemId={noraContext} onSessionExpired={onSessionExpired} /></div> :
+          allowedPage === "admisiones" ? <div className="connected-board-pad"><NativeAdmissions onSessionExpired={onSessionExpired} /></div> :
+          allowedPage === "canales" ? <div className="connected-board-pad"><WhatsAppPilot staff={canManage} nativeAdmission={nativeEnabled} contextItemId={noraContext} onSessionExpired={onSessionExpired} /></div> :
           <div className="connected-board-pad"><AcademicWorkspace key={role}
             profile={{ ...profile, roles: [role] }} activePage={allowedPage}
             noraChat={noraChat} onOpenNora={openNora}

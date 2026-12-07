@@ -43,7 +43,7 @@ function Notices({ notices, onDelivery }) {
   );
 }
 
-export function WhatsAppPilot({ staff, contextItemId, onSessionExpired }) {
+export function WhatsAppPilot({ staff, contextItemId, onSessionExpired, nativeAdmission }) {
   const { locale, t } = usePortalLanguage();
   const [mode, setMode] = useState(null);
   const [sections, setSections] = useState([]);
@@ -207,7 +207,7 @@ export function WhatsAppPilot({ staff, contextItemId, onSessionExpired }) {
               <h3>{t("Asistente académico")}</h3>
               <p>{t("Consulta aquí tus datos del portal, incluso sin vincular WhatsApp.")}</p>
               <div className="whatsapp-pilot-actions">
-                {Object.entries({ pendientes: "Pendientes", plazos: "Plazos", tutor: "Tutor", avisos: "Avisos", ayuda: "Ayuda" }).map(([option, label]) => (
+                {Object.entries({ pendientes: "Pendientes", plazos: "Plazos", tutor: "Tutor", avisos: "Avisos", ayuda: "Ayuda", ...(nativeAdmission && { estado: "Estado de inscripción" }) }).map(([option, label]) => (
                   <button key={option} type="button" className="button button-light" onClick={() => act(async () => {
                     setReply((await request("/me/assistant", "POST", { option })).reply);
                   })}>{t(label)}</button>
