@@ -1,6 +1,6 @@
 # Base de Datos: Sistema de Gestión de Cursos Preparatorios para Programas de Maestría
 
-Este documento describe la arquitectura, el modelo relacional y las reglas de negocio implementadas en el script de base de datos (**SQL Server / T-SQL**) para el **Sistema de Gestión de Cursos Preparatorios para Programas de Maestría**.
+Este documento describe la arquitectura y las reglas de negocio implementadas en el script de base de datos (**SQL Server / T-SQL**) para el **Sistema de Gestión de Cursos Preparatorios para Programas de Maestría**.
 
 ---
 
