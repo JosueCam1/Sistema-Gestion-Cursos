@@ -218,3 +218,59 @@ def test_postulacion_to_review_audit_and_live_nora(native):
         source.execute(text("UPDATE USUARIOS SET ACTIVO=0 WHERE EMAIL='aspirante@example.com'"))
     assert client.get(API + "/workspace").status_code == 403
     assert "No puedo verificar" in client.post(WA, json={"option":"estado"}).json()["reply"]
+
+
+def test_same_professor_identity_teaches_assigned_parallel_and_tutors_separately(native):
+    client, store = native
+    academic = "/api/v1/academic"
+    enter(client, "coord")
+    assert client.get(academic + "/access/me").json()["roles"] == []
+    assert client.get(academic + "/sections").status_code == 409
+
+    # A stray legacy role must not elevate a native tutor past the active source role.
+    with Session(client.app.state.engine) as db, db.begin():
+        teacher = db.execute(text("SELECT id FROM users WHERE email='tutor@example.com'")).scalar_one()
+        db.add(UserRole(user_id=teacher, role="administrador"))
+    enter(client, "tutor")
+    assert client.get(academic + "/access/me").json()["roles"] == ["profesor"]
+    assert client.get(academic + "/sections").json() == []
+    assert client.get(API + "/workspace").json()["role"] == "TUTOR"
+    assert client.post(academic + "/sections", json={
+        "subject":"No permitido","section":"Z","term":"2026-A",
+    }).status_code == 403
+
+    enter(client, "admin")
+    first = identifier(client.post(academic + "/sections", json={
+        "subject":"Proyecto académico","section":"A","term":"2026-A",
+    }))
+    second = identifier(client.post(academic + "/sections", json={
+        "subject":"Grupo no asignado","section":"B","term":"2026-A",
+    }))
+    people = {row["email"]: row["id"] for row in client.get(academic + "/users").json()}
+    teacher = people["tutor@example.com"]
+    student = people["aspirante@example.com"]
+    assert client.put(f"{academic}/sections/{first}/members/{teacher}").status_code == 200
+    assert client.put(f"{academic}/sections/{first}/members/{student}").status_code == 200
+
+    enter(client, "tutor")
+    assert {row["id"] for row in client.get(academic + "/sections").json()} == {first}
+    activity = {"kind":"tarea", "title":"Tarea del grupo A", "published":True,
+                "starts_at":f"{day_now() + timedelta(days=2)}T14:00:00-05:00"}
+    assert client.post(f"{academic}/sections/{second}/items", json=activity).status_code == 404
+    identifier(client.post(f"{academic}/sections/{first}/items", json=activity))
+    assert client.post(f"{academic}/sections/{first}/notices",
+                       json={"title":"Aviso A", "body":"Solo para el grupo A."}).status_code == 201
+
+    enter(client, "aspirante")
+    assert client.get(academic + "/access/me").json()["roles"] == ["estudiante"]
+    assert {row["id"] for row in client.get(academic + "/sections").json()} == {first}
+    assert client.get(f"{academic}/sections/{first}/items").json()[0]["title"] == "Tarea del grupo A"
+    assert client.get(academic + "/overview").json()["upcoming"][0]["title"] == "Tarea del grupo A"
+    assert client.get(academic + "/inbox").json()[0]["title"] == "Aviso A"
+    assert client.post(f"{academic}/sections/{first}/items", json=activity).status_code == 404
+
+    enter(client, "admin")
+    assert client.put(f"{academic}/access/{student}", json={"enabled":False}).status_code == 200
+    enter(client, "aspirante")
+    assert client.get(academic + "/sections").status_code == 409
+    assert client.get(API + "/workspace").json()["role"] == "POSTULANTE"

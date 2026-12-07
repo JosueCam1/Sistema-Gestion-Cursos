@@ -5,8 +5,8 @@ from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import academic, academic_email, admissions, auth, programs, whatsapp_pilot, whatsapp_cloud
-from .admissions_core import AdmissionsStore, legacy_only
+from . import academic, academic_access, academic_email, admissions, auth, programs, whatsapp_pilot, whatsapp_cloud
+from .admissions_core import AdmissionsStore
 from .db import database_engine
 from .security import LoginLimiter
 
@@ -56,8 +56,9 @@ def create_app():
         )
 
     app.include_router(auth.router, prefix="/api/v1")
-    app.include_router(programs.router, prefix="/api/v1", dependencies=[Depends(legacy_only)])
-    app.include_router(academic.router, prefix="/api/v1", dependencies=[Depends(legacy_only)])
+    app.include_router(programs.router, prefix="/api/v1", dependencies=[Depends(academic_access.require_academic)])
+    app.include_router(academic_access.router, prefix="/api/v1")
+    app.include_router(academic.router, prefix="/api/v1", dependencies=[Depends(academic_access.require_academic)])
     app.include_router(admissions.router, prefix="/api/v1")
     if environ.get("WHATSAPP_PILOT_ENABLED") == "true":
         app.state.whatsapp_cloud = whatsapp_cloud.CloudSettings.from_env()

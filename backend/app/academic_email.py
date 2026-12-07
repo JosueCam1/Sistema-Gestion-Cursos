@@ -12,15 +12,21 @@ from sqlalchemy import ForeignKey, String, Unicode, and_, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
+from .academic_access import academic_user_roles, require_academic
 from .db import Base
 from .mil22_models import MilLink
 from .models import User, UserRole
 from .security import db_session, require_origin
 from .whatsapp_models import PilotActivity, PilotEnrollment, PilotSection
-from .whatsapp_pilot import pilot_today, require_staff, process_reminders as process_whatsapp_reminders
+from .whatsapp_pilot import pilot_today, process_reminders as process_whatsapp_reminders
+
+def require_mail_admin(user=Depends(require_academic), db: Session = Depends(db_session)):
+    if "administrador" not in academic_user_roles(db, user.id):
+        raise HTTPException(403, "Solo administración puede gestionar la cola de correo académico.")
+
 
 router = APIRouter(prefix="/notifications/email", tags=["Correo académico"],
-                   dependencies=[Depends(require_staff)])
+                   dependencies=[Depends(require_mail_admin)])
 
 
 class EmailNotice(Base):

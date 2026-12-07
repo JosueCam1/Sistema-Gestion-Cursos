@@ -6,8 +6,9 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .academic_access import academic_user_roles
 from .models import Program, User
-from .security import current_user, db_session, require_origin, user_roles
+from .security import current_user, db_session, require_origin
 
 router = APIRouter(prefix="/programs", tags=["Programas"])
 
@@ -33,7 +34,7 @@ class ProgramPage(BaseModel):
 
 
 def require_program_access(user: User = Depends(current_user), db: Session = Depends(db_session)):
-    if not {"administrador"}.intersection(user_roles(db, user.id)):
+    if not {"administrador"}.intersection(academic_user_roles(db, user.id)):
         raise HTTPException(403, "No tienes permiso para gestionar programas.")
 
 

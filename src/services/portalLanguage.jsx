@@ -240,6 +240,7 @@ const en = {
   "Estado en admisiones": "Admissions status",
   "Entrega un PDF de hasta 8 MB.": "Submit a PDF up to 8 MB.",
   "Estado de inscripción": "Enrollment status",
+  "Tutorías": "Advising",
   "Admisiones": "Admissions",
   "Consulta y gestiona el proceso de admisión según tu rol.": "View and manage admissions according to your role.",
   "Gestiona las convocatorias y el seguimiento de postulantes.": "Manage admissions calls and applicant follow-up.",

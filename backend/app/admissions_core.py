@@ -127,13 +127,6 @@ def store_for(request: Request):
     return store
 
 
-def legacy_only(request: Request, user=Depends(current_user), db=Depends(db_session)):
-    if request.app.state.admissions is not None and db.scalar(select(MilLink.source_id).where(
-        MilLink.entity == "user", MilLink.portal_id == user.id
-    )) is not None:
-        raise HTTPException(409, "Esta cuenta opera en Admisiones y no utiliza los datos del piloto anterior.")
-
-
 def native_actor(request: Request, user=Depends(current_user), db=Depends(db_session)):
     store = store_for(request)
     portal_roles = set(user_roles(db, user.id))

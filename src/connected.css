@@ -245,3 +245,23 @@
   .connected-board .top-actions { min-width: 0; }
   .connected-board .academic-detail-actions > .button { min-height: 44px; }
 }
+
+/* Academic areas keep the connected portal's cards, actions and focus styles. */
+.academic-content .academic-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.academic-filter-grid :is(input,select) { min-width: 0; max-width: 100%; }
+.academic-content .academic-muted, .academic-notice-row small { color: #4a5570; }
+.academic-content .academic-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-block: .4rem; }
+.academic-topic-index :is(ol,ul) { list-style: none; margin: .4rem 0; padding: 0; }
+.academic-topic-index > :is(ol,ul) { display: grid; gap: .55rem; }
+.academic-topic-entry { border: 1px solid #dce4f4; border-radius: .6rem; padding: .45rem; background: #f9fbff; }
+.academic-topic-entry > ul { border-inline-start: 2px solid #dce4f4; margin-inline-start: 1.2rem; padding-inline-start: .5rem; }
+.academic-topic-heading { display: flex; align-items: center; gap: .4rem; }
+.academic-topic-heading .academic-item-button { flex: 1; min-width: 0; }
+.academic-topic-number { display: grid; place-items: center; inline-size: 2rem; block-size: 2rem; flex-shrink: 0; border-radius: .45rem; color: #253f84; background: #ebf0fb; font-weight: 700; }
+.academic-subpanel { padding: .75rem; min-width: 0; border: 1px solid #dce4f4; border-radius: .6rem; margin-block: .4rem; }
+.academic-content details.academic-subpanel { padding: .75rem; }
+.academic-subpanel :is(h3,h4,p) { margin-block: .2rem .4rem; }
+.academic-notice-source + .academic-notice-source { border-top: 1px solid #dce4f4; margin-top: .5rem; padding-top: .5rem; }
+.academic-notice-row small { display: block; margin-top: .2rem; }
+.academic-check { display: flex; align-items: center; gap: .5rem; }
+.academic-detail-header h3:focus-visible { outline: 2px solid #2549b5; outline-offset: 3px; }

@@ -75,27 +75,41 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
   const [noraContext, setNoraContext] = useState(null);
   const [noraChat, setNoraChat] = useState(null);
   const [nativeEnabled, setNativeEnabled] = useState(null);
+  const [academicRoles, setAcademicRoles] = useState(null);
   const menuTrigger = useRef(null);
   const navRef = useRef(null);
   const mainHeading = useRef(null);
-  // The API uses administrator > teacher > student when a user has multiple roles.
-  const role = available[0];
-  const menu = nativeEnabled ? [["admisiones", "Admisiones", GraduationCap],
-    ...(role === "estudiante" ? [["canales", "WhatsApp", MessageCircle]] : [])]
-    : (links[role] ?? []).filter(([id]) => id !== "canales" || role === "estudiante" || channelsEnabled);
-  const allowedPage = menu.some(([id]) => id === page) || page === "perfil" ? page
-    : nativeEnabled || role === "coordinador" ? "admisiones" : "inicio";
-  const title = t(menu.find(([id]) => id === allowedPage)?.[1] ?? "Mi perfil");
+  // The same identity can teach a group and tutor individual applicants.
+  const role = academicRoles?.[0] ?? available[0];
+  const hasAcademic = academicRoles?.includes(role) ?? false;
+  const academicMenu = (links[role] ?? []).filter(([id]) => id !== "canales" || role === "estudiante" || channelsEnabled);
+  const menu = hasAcademic ? [...academicMenu] : [];
+  if ((nativeEnabled && (!hasAcademic || role !== "estudiante")) || role === "coordinador") {
+    menu.push(["admisiones", role === "profesor" ? "Tutorías" : "Admisiones", GraduationCap]);
+  }
+  if (!hasAcademic && nativeEnabled && role === "estudiante" && channelsEnabled) {
+    menu.push(["canales", "WhatsApp", MessageCircle]);
+  }
+  const defaultPage = hasAcademic || nativeEnabled === null ? "inicio" : "admisiones";
+  const allowedPage = menu.some(([id]) => id === page) || page === "perfil" ? page : defaultPage;
+  const title = t(menu.find(([id]) => id === allowedPage)?.[1] ?? (allowedPage === "inicio" ? "Resumen" : "Mi perfil"));
+  const roleLabel = role === "estudiante" && nativeEnabled && !hasAcademic ? "Postulante" : titles[role];
   const initials = profile.name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
   const canManage = role === "administrador";
 
   useEffect(() => {
     const controller = new AbortController();
-    apiRequest("/admissions/availability", {signal: controller.signal})
-      .then(({enabled}) => { if (!controller.signal.aborted) setNativeEnabled(enabled); })
-      .catch(() => { if (!controller.signal.aborted) setNativeEnabled(false); });
+    const read = (path) => apiRequest(path, { signal: controller.signal });
+    Promise.allSettled([read("/admissions/availability"), read("/academic/access/me")])
+      .then(([native, academic]) => {
+        if (controller.signal.aborted) return;
+        const enabled = native.status === "fulfilled" && native.value.enabled;
+        setNativeEnabled(enabled);
+        setAcademicRoles(academic.status === "fulfilled" ? academic.value.roles :
+          (!enabled && academic.reason?.status === 404 ? profile.roles : []));
+      });
     return () => controller.abort();
-  }, [profile.id]);
+  }, [profile.id, profile.roles]);
 
   useEffect(() => {
     if (role !== "estudiante" || allowedPage === "canales") return;
@@ -162,7 +176,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
       </nav>
       <div className="sidebar-bottom"><div className="side-user">
         <ProfileAvatar profile={profile} initials={initials} />
-        <div><strong>{profile.name}</strong><span>{t(titles[role])}</span></div>
+        <div><strong>{profile.name}</strong><span>{t(roleLabel)}</span></div>
         <button type="button" className="icon-button subtle" aria-label={t("Cerrar sesión")}
           disabled={busy} onClick={onLogout}><LogOut size={16} /></button>
       </div></div>
@@ -178,23 +192,23 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
             <Search size={16} /><span>{t("Buscar secciones del portal")}</span><kbd>Ctrl K</kbd>
           </button>
           <button type="button" className="icon-button" aria-label={t("Ver avisos")}
-            onClick={() => navigate(nativeEnabled || role === "coordinador" ? "admisiones" : "avisos")}><Bell size={18} /></button>
-          <span className="reference-convocation">{t(titles[role])}</span>
+            onClick={() => navigate(hasAcademic ? "avisos" : "admisiones")}><Bell size={18} /></button>
+          <span className="reference-convocation">{t(roleLabel)}</span>
         </div>
       </header>
       <main id="main-content" className="main-content" tabIndex={-1} ref={mainHeading}>
         {error && <p role="alert">{error}</p>}
         <Screen title={title} subtitle={t(allowedPage === "inicio" ? intro[role] : subtitles[allowedPage])}
-          aside={<SidePanel title={t("Mi cuenta")} subtitle={t(titles[role])}>
+          aside={<SidePanel title={t("Mi cuenta")} subtitle={t(roleLabel)}>
             <div className="connected-board-pad connected-account">
               <div className="connected-account-identity"><ProfileAvatar profile={profile} initials={initials} />
                 <div><strong>{profile.name}</strong><p>{profile.email}</p></div></div>
               <button className="button button-light" type="button" onClick={() => navigate("perfil")}>{t("Ver perfil")}</button>
-              {role === "estudiante" && <NoraShortcut chatUrl={noraChat} onOpen={openNora} />}
+              {role === "estudiante" && (hasAcademic || channelsEnabled) && <NoraShortcut chatUrl={noraChat} onOpen={openNora} />}
             </div>
           </SidePanel>}>
           {nativeEnabled === null && allowedPage === "inicio" ? <PortalLoading metrics /> :
-          allowedPage === "inicio" ? <ConnectedOverview key={role} role={role}
+          allowedPage === "inicio" ? <ConnectedOverview key={role} role={role} showSourceProgress={!nativeEnabled}
             onNavigate={navigate} onSessionExpired={onSessionExpired} /> :
           allowedPage === "perfil" ? <ConnectedProfile key={profile.id} profile={profile} initials={initials}
             roles={available.map((key) => t(titles[key]))} onProfileChange={onProfileChange}
@@ -203,7 +217,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
           allowedPage === "admisiones" ? <div className="connected-board-pad"><NativeAdmissions onSessionExpired={onSessionExpired} /></div> :
           allowedPage === "canales" ? <div className="connected-board-pad"><WhatsAppPilot staff={canManage} nativeAdmission={nativeEnabled} contextItemId={noraContext} onSessionExpired={onSessionExpired} /></div> :
           <div className="connected-board-pad"><AcademicWorkspace key={role}
-            profile={{ ...profile, roles: [role] }} activePage={allowedPage}
+            profile={{ ...profile, roles: [role], native_admissions: nativeEnabled }} activePage={allowedPage}
             noraChat={noraChat} onOpenNora={openNora}
             onSessionExpired={onSessionExpired} /></div>}
         </Screen>

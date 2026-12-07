@@ -12,11 +12,12 @@ from sqlalchemy import case, delete, func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .academic_access import AcademicAccess, academic_user_roles, native_identifier, role_from_source
 from .academic_models import (AcademicAttendance, AcademicComment, AcademicCover, AcademicGrade,
                               AcademicFile, AcademicItem, AcademicNotice, AcademicSubmission, TeachingAssignment)
 from .mil22_models import MilActivity, MilCourse, MilEnrollment, MilEvidence, MilLink, MilTutor, PortalEvidenceFile
 from .models import LoginSession, Program, User, UserRole, UserPreferences
-from .security import current_user, db_session, password_hasher, require_origin, user_roles
+from .security import current_user, db_session, password_hasher, require_origin
 from .whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotSection
 
 router = APIRouter(prefix="/academic", tags=["Gestión académica"])
@@ -90,7 +91,7 @@ class CoverInput(BaseModel):
 
 
 def is_admin(db, user):
-    return "administrador" in user_roles(db, user.id)
+    return "administrador" in academic_user_roles(db, user.id)
 
 
 def admin_only(user: User = user_dep, db: Session = db_dep):
@@ -105,7 +106,7 @@ def fail_missing():
 
 def can_teach(db, user, section_id):
     return is_admin(db, user) or (
-        "profesor" in user_roles(db, user.id)
+        "profesor" in academic_user_roles(db, user.id)
         and db.get(TeachingAssignment, (section_id, user.id)) is not None
     )
 
@@ -114,10 +115,17 @@ def enrolled(db, section_id, user_id):
     return db.get(PilotEnrollment, (section_id, user_id)) is not None
 
 
+def academic_section_available(db, section_id):
+    # A native admissions course is not a teacher's academic parallel.
+    return not (environ.get("MIL22_NATIVE_DATABASE_URL", "").strip() and db.get(MilCourse, section_id))
+
+
 def course_access(db, user, section_id, manage=False):
     section = db.get(PilotSection, section_id)
+    if not academic_section_available(db, section_id):
+        fail_missing()
     if not section or not (can_teach(db, user, section_id) or
-                           (not manage and "estudiante" in user_roles(db, user.id) and enrolled(db, section_id, user.id))):
+                           (not manage and "estudiante" in academic_user_roles(db, user.id) and enrolled(db, section_id, user.id))):
         fail_missing()
     return section
 
@@ -162,7 +170,7 @@ def save(db):
 
 
 def user_view(db, user):
-    return {**fields(user, "id", "name", "email", "active"), "roles": user_roles(db, user.id),
+    return {**fields(user, "id", "name", "email", "active"), "roles": academic_user_roles(db, user.id),
             "source_managed": identity_is_managed(db, user.id)}
 
 
@@ -186,8 +194,17 @@ def validate_email(email):
 
 
 @router.get("/users", dependencies=[Depends(admin_only)])
-def accounts(db: Session = db_dep):
-    return [user_view(db, user) for user in db.scalars(select(User).order_by(User.id))]
+def accounts(request: Request, db: Session = db_dep):
+    store = request.app.state.admissions
+    result = []
+    for person in db.scalars(select(User).order_by(User.id)):
+        view = user_view(db, person)
+        grant = db.get(AcademicAccess, person.id) if store is not None and view["source_managed"] else None
+        view["academic_enabled"] = (bool(grant and grant.role == "estudiante")
+                                    if store is not None and view["source_managed"]
+                                    and "estudiante" in view["roles"] else None)
+        result.append(view)
+    return result
 
 
 @router.post("/users", status_code=201, dependencies=writes + [Depends(admin_only)])
@@ -213,7 +230,7 @@ def edit_account(user_id: int, data: AccountInput, actor: User = Depends(admin_o
     user = target_user(db, user_id)
     if actor.id == user_id and (not data.active or data.role != "administrador"):
         raise HTTPException(409, "Conserva tu cuenta de administrador activa.")
-    previous = user_roles(db, user_id)
+    previous = academic_user_roles(db, user_id)
     user.name, user.email, user.active = data.name, validate_email(data.email), data.active
     if previous != [data.role]:
         db.execute(delete(UserRole).where(UserRole.user_id == user_id))
@@ -253,6 +270,8 @@ def remove_account(user_id: int, actor: User = Depends(admin_only), db: Session 
 
 def section_scope(roles, user_id):
     query = select(PilotSection.id)
+    if environ.get("MIL22_NATIVE_DATABASE_URL", "").strip():
+        query = query.where(~select(MilCourse.section_id).where(MilCourse.section_id == PilotSection.id).exists())
     if "administrador" in roles:
         return query
     relationship = TeachingAssignment if "profesor" in roles else PilotEnrollment
@@ -275,7 +294,7 @@ def published_item():
 
 @router.get("/overview")
 def overview(user: User = user_dep, db: Session = db_dep):
-    roles = user_roles(db, user.id)
+    roles = academic_user_roles(db, user.id)
     admin, teacher = "administrador" in roles, "profesor" in roles
     if not (admin or teacher or "estudiante" in roles):
         raise HTTPException(403, "La cuenta no tiene un rol asignado.")
@@ -318,7 +337,7 @@ def mil22_course_view(db, identifier):
 
 @router.get("/mil22/me")
 def my_mil22_enrollments(user: User = user_dep, db: Session = db_dep):
-    if "estudiante" not in user_roles(db, user.id):
+    if "estudiante" not in academic_user_roles(db, user.id):
         raise HTTPException(403, "Esta consulta requiere una cuenta de estudiante.")
     rows = db.execute(select(MilEnrollment, MilCourse, PilotSection, Program)
         .join(MilCourse, MilCourse.section_id == MilEnrollment.section_id)
@@ -332,7 +351,7 @@ def my_mil22_enrollments(user: User = user_dep, db: Session = db_dep):
 
 @router.get("/mil22/tutoring")
 def mil22_tutoring(user: User = user_dep, db: Session = db_dep):
-    roles = user_roles(db, user.id)
+    roles = academic_user_roles(db, user.id)
     if "profesor" not in roles and "administrador" not in roles:
         raise HTTPException(403, "Esta consulta corresponde al equipo académico.")
     query = (select(MilEnrollment, User.name, PilotSection.subject)
@@ -352,7 +371,7 @@ def mil22_tutoring(user: User = user_dep, db: Session = db_dep):
 
 @router.get("/sections")
 def sections(user: User = user_dep, db: Session = db_dep):
-    roles = user_roles(db, user.id)
+    roles = academic_user_roles(db, user.id)
     query = select(PilotSection).where(PilotSection.id.in_(section_scope(roles, user.id))).order_by(
         PilotSection.subject, PilotSection.section
     )
@@ -377,7 +396,7 @@ def add_section(data: SectionInput, db: Session = db_dep):
 @router.put("/sections/{section_id}", dependencies=writes + [Depends(admin_only)])
 def edit_section(section_id: int, data: SectionInput, db: Session = db_dep):
     section = db.get(PilotSection, section_id)
-    if not section:
+    if not section or not academic_section_available(db, section_id):
         fail_missing()
     for key, value in data.model_dump().items():
         setattr(section, key, value)
@@ -386,11 +405,22 @@ def edit_section(section_id: int, data: SectionInput, db: Session = db_dep):
 
 
 @router.put("/sections/{section_id}/members/{user_id}", dependencies=writes + [Depends(admin_only)])
-def membership(section_id: int, user_id: int, enabled: bool = True, db: Session = db_dep):
+def membership(section_id: int, user_id: int, request: Request, enabled: bool = True, db: Session = db_dep):
     if not db.get(PilotSection, section_id):
         fail_missing()
     user = target_user(db, user_id)
-    roles = user_roles(db, user_id)
+    roles = academic_user_roles(db, user_id)
+    if not academic_section_available(db, section_id):
+        raise HTTPException(409, "Gestiona este curso desde Admisiones, no desde los paralelos académicos.")
+    source = request.app.state.admissions
+    source_id = native_identifier(db, user_id) if source is not None else None
+    if enabled and source_id is not None:
+        role = role_from_source(source, source_id, user)
+        if not user.active or role not in {"profesor", "estudiante"} or role not in roles:
+            raise HTTPException(409, "La cuenta de admisiones no está activa para esta asignación.")
+        # Placing a verified applicant in an academic group is an explicit administrator grant.
+        if role == "estudiante" and not db.get(AcademicAccess, user.id):
+            db.add(AcademicAccess(user_id=user.id, role="estudiante"))
     if "estudiante" in roles:
         if db.get(MilCourse, section_id):
             raise HTTPException(409, "Gestiona esta inscripción en la base de admisiones.")
@@ -514,7 +544,7 @@ def comments(item_id: int, user: User = user_dep, db: Session = db_dep):
 @router.post("/items/{item_id}/comments", status_code=201, dependencies=writes)
 def comment(item_id: int, data: CommentInput, user: User = user_dep, db: Session = db_dep):
     item = get_item(db, user, item_id)
-    if (item.kind != "tema" or "estudiante" not in user_roles(db, user.id)
+    if (item.kind != "tema" or "estudiante" not in academic_user_roles(db, user.id)
             or not enrolled(db, item.section_id, user.id)):
         raise HTTPException(403, "Solo un estudiante matriculado puede comentar su tema.")
     now = int(time())
@@ -552,7 +582,9 @@ def announce(section_id: int, data: NoticeInput, user: User = user_dep, db: Sess
     if data.email and environ.get("ACADEMIC_EMAIL_ENABLED") != "true":
         raise HTTPException(409, "El canal de correo académico está desactivado.")
     if source == "administrador" and data.student_id is None:
-        recipients.update(db.scalars(select(TeachingAssignment.user_id).where(TeachingAssignment.section_id == section_id)))
+        recipients.update(db.scalars(select(TeachingAssignment.user_id)
+            .join(User, User.id == TeachingAssignment.user_id)
+            .where(TeachingAssignment.section_id == section_id, User.active == true())))
     for user_id in sorted(recipients):
         db.add(AcademicNotice(section_id=section_id, sender_id=user.id, recipient_id=user_id,
                               source=source, title=data.title, body=data.body, created_at=int(time())))
@@ -629,6 +661,8 @@ def propose_cover(section_id: int, data: CoverInput, user: User = user_dep, db: 
 
 @router.post("/sections/{section_id}/cover/approve", dependencies=writes + [Depends(admin_only)])
 def approve_cover(section_id: int, db: Session = db_dep):
+    if not academic_section_available(db, section_id):
+        fail_missing()
     cover = db.get(AcademicCover, section_id)
     if not cover or not cover.proposed_url:
         fail_missing()
@@ -697,7 +731,7 @@ def submissions(item_id: int, user: User = user_dep, db: Session = db_dep):
 @router.post("/items/{item_id}/submissions", status_code=201, dependencies=writes)
 def submit_answer(item_id: int, data: CommentInput, user: User = user_dep, db: Session = db_dep):
     item = get_item(db, user, item_id)
-    if (item.kind not in ASSESSMENTS or not item.published or "estudiante" not in user_roles(db, user.id)
+    if (item.kind not in ASSESSMENTS or not item.published or "estudiante" not in academic_user_roles(db, user.id)
             or not enrolled(db, item.section_id, user.id)):
         fail_missing()
     if item.starts_at and time() > item.starts_at:
@@ -717,7 +751,7 @@ async def submit_pdf(item_id: int, request: Request, filename: str, user: User =
     item = get_item(db, user, item_id)
     native = db.get(MilActivity, item.id)
     if (not native or not native.requires_pdf or not item.published
-            or "estudiante" not in user_roles(db, user.id) or not enrolled(db, item.section_id, user.id)):
+            or "estudiante" not in academic_user_roles(db, user.id) or not enrolled(db, item.section_id, user.id)):
         fail_missing()
     if item.starts_at and time() > item.starts_at:
         raise HTTPException(409, "Ya pasó el plazo de entrega.")

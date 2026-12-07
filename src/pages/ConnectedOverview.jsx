@@ -28,7 +28,7 @@ const quickLinks = {
   ],
 };
 
-export function ConnectedOverview({ role, onNavigate, onSessionExpired }) {
+export function ConnectedOverview({ role, onNavigate, onSessionExpired, showSourceProgress = true }) {
   const { locale, t } = usePortalLanguage();
   const [data, setData] = useState(null);
   const [sourceEnrollments, setSourceEnrollments] = useState([]);
@@ -44,11 +44,11 @@ export function ConnectedOverview({ role, onNavigate, onSessionExpired }) {
         if (failure.status === 401) onSessionExpired();
         else setError(failure.message || "No se pudo cargar el resumen.");
       });
-    if (role === "estudiante") apiRequest("/academic/mil22/me", { signal })
+    if (role === "estudiante" && showSourceProgress) apiRequest("/academic/mil22/me", { signal })
       .then((rows) => { if (!signal.aborted) setSourceEnrollments(rows); })
       .catch(() => { if (!signal.aborted) setSourceEnrollments([]); });
     return () => controller.abort();
-  }, [role, refresh, onSessionExpired]);
+  }, [role, refresh, onSessionExpired, showSourceProgress]);
 
   if (error) return <Section marker="01" title={t("Resumen")}>
     <p role="alert">{t(error)}</p>
@@ -99,7 +99,7 @@ export function ConnectedOverview({ role, onNavigate, onSessionExpired }) {
       <button type="button" className="button button-light" onClick={() => onNavigate("calendario")}>
         {role === "profesor" ? t("Ver agenda") : t("Ver plazos")}</button>
     </Section>}
-    {role === "estudiante" && sourceEnrollments.length > 0 && <Section marker="04" title={t("Mi avance en admisiones")}>
+    {role === "estudiante" && showSourceProgress && sourceEnrollments.length > 0 && <Section marker="04" title={t("Mi avance en admisiones")}>
       <ul className="connected-overview-list">
         {sourceEnrollments.map((row, index) => <li key={index}>
           <div><strong>{row.course}</strong><small>{row.program} · {row.call}</small></div>
