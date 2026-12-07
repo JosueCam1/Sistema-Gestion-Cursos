@@ -21,7 +21,7 @@ from .programs import ProgramInput
 from .security import password_hasher
 from .whatsapp_models import PilotEnrollment, PilotSection
 
-ROLE_MAP = {"ADMIN": "administrador", "TUTOR": "profesor", "POSTULANTE": "estudiante"}
+ROLE_MAP = {"ADMIN": "administrador", "COORDINADOR": "coordinador", "TUTOR": "profesor", "POSTULANTE": "estudiante"}
 LOCAL_ZONE = timezone(timedelta(hours=-5))
 QUERIES = {
     "users": """SELECT u.ID_USUARIO AS id, r.NOMBRE AS role, u.EMAIL AS email,

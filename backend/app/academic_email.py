@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .db import Base
+from .mil22_models import MilLink
 from .models import User, UserRole
 from .security import db_session, require_origin
 from .whatsapp_models import PilotActivity, PilotEnrollment, PilotSection
@@ -43,10 +44,15 @@ class Publication(BaseModel):
 
 
 def recipients(section_id):
-    return (select(User.id)
+    query = (select(User.id)
             .join(PilotEnrollment, PilotEnrollment.user_id == User.id)
             .join(UserRole, and_(UserRole.user_id == User.id, UserRole.role == "estudiante"))
             .where(PilotEnrollment.section_id == section_id, User.active == true()))
+    if environ.get("MIL22_NATIVE_DATABASE_URL", "").strip():
+        query = query.where(~select(MilLink.source_id).where(
+            MilLink.entity == "user", MilLink.portal_id == User.id,
+        ).exists())
+    return query
 
 
 def enqueue(db, key, section_id, subject, body):

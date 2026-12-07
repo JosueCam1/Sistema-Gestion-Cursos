@@ -1,0 +1,217 @@
+"""End-to-end routes against an isolated SQLite translation of the original T-SQL."""
+from datetime import date, timedelta
+from pathlib import Path
+import re
+
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
+
+from app.admissions import day_now
+from app.main import create_app
+from app.mil22_models import MilLink
+from app.models import User, UserRole
+from app.security import password_hasher
+
+PASSWORD = "fictional-Native-Test-2026!"
+API = "/api/v1/admissions"
+WA = "/api/v1/whatsapp/pilot/me/assistant"
+ORIGIN = "https://testserver"
+SITES = [
+    (1, "admin", "administrador"), (2, "coord", "coordinador"),
+    (3, "tutor", "profesor"), (3, "otro-tutor", "profesor"),
+    (4, "aspirante", "estudiante"), (4, "otro-aspirante", "estudiante"),
+]
+
+
+def install_test_sql(conn):
+    original = Path("../base.datos/bdd.maestrias.sql").read_text(encoding="utf-8")
+    ddl = re.sub(r"(?im)^(?:CREATE DATABASE |USE ).*$", "", original)
+    ddl = re.sub(r"(?im)^\s*GO\s*$", ";", ddl)
+    ddl = re.sub(r"(?:BIG)?INT\s+IDENTITY\(1,1\)", "INTEGER", ddl)
+    ddl = re.sub(r"N?VARCHAR\(MAX\)", "TEXT", ddl)
+    ddl = ddl.replace("DATETIME2", "DATETIME").replace("SYSDATETIME()", "CURRENT_TIMESTAMP").replace("ISJSON(", "JSON_VALID(")
+    conn.connection.driver_connection.executescript(ddl)
+    conn.execute(text("""CREATE TABLE PORTAL_ADJUNTOS (
+        ID_ADJUNTO VARCHAR(32) PRIMARY KEY, ID_USUARIO INT NOT NULL REFERENCES USUARIOS(ID_USUARIO),
+        TIPO VARCHAR(20) NOT NULL, NOMBRE_ARCHIVO NVARCHAR(160) NOT NULL, DATOS BLOB NOT NULL
+    )"""))
+
+    conn.execute(text("""CREATE TABLE PORTAL_ENVIO (
+        ID_NOTIFICACION INTEGER NOT NULL REFERENCES NOTIFICACIONES_ENVIADAS(ID_NOTIFICACION),
+        MODO VARCHAR(12) NOT NULL, ESTADO VARCHAR(20) NOT NULL,
+        INTENTO_EN DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, FINALIZADO_EN DATETIME NULL,
+        PRIMARY KEY (ID_NOTIFICACION, MODO)
+    )"""))
+
+def seed_native(url):
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        install_test_sql(conn)
+        for key, (native_role, pseudonym, _) in enumerate(SITES, 20):
+            conn.execute(text("""INSERT INTO USUARIOS
+                  (ID_USUARIO, ID_ROL, NOMBRES, APELLIDOS, EMAIL, PASSWORD_HASH)
+                  VALUES (:key, :role, :name, :surname, :email, :password)"""), {
+                      "key": key, "role": native_role, "name": pseudonym, "surname": "Ficticio",
+                      "email": f"{pseudonym}@example.com", "password": "SINTETICO_NO_USADO",
+                  })
+    return engine
+
+
+def seed_auth(engine):
+    hashed = password_hasher.hash(PASSWORD)
+    with Session(engine) as db, db.begin():
+        for key, (_, pseudonym, portal_role) in enumerate(SITES, 20):
+            user = User(email=f"{pseudonym}@example.com", name=pseudonym, password_hash=hashed, active=True)
+            db.add(user)
+            db.flush()
+            db.add_all([UserRole(user_id=user.id, role=portal_role),
+                        MilLink(entity="user", source_id=key, portal_id=user.id)])
+        user = User(email="local@example.com", name="Operador local", password_hash=hashed, active=True)
+        db.add(user)
+        db.flush()
+        db.add(UserRole(user_id=user.id, role="administrador"))
+
+
+@pytest.fixture
+def native(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'portal.db'}")
+    url = f"sqlite:///{tmp_path / 'native.db'}"
+    monkeypatch.setenv("MIL22_NATIVE_DATABASE_URL", url)
+    monkeypatch.setenv("WHATSAPP_PILOT_ENABLED", "true")
+    monkeypatch.setenv("WHATSAPP_MODE", "simulation")
+    monkeypatch.setenv("APP_ORIGIN", ORIGIN)
+    monkeypatch.setenv("COOKIE_SECURE", "true")
+    source = seed_native(url)
+    command.upgrade(Config("alembic.ini"), "head")
+    app = create_app()
+    with TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN}) as client:
+        seed_auth(app.state.engine)
+        yield client, source
+    source.dispose()
+
+
+def enter(client, account):
+    client.app.state.login_limiter.attempts.clear()  # Reuse one test client across many role switches.
+    r = client.post("/api/v1/auth/session", json={"email": f"{account}@example.com", "password": PASSWORD})
+    assert r.status_code == 200, r.text
+
+
+def identifier(r):
+    assert r.status_code in (200, 201), r.text
+    return r.json()["id"]
+
+
+def catalog_input(client, entity, **values):
+    return identifier(client.post(API + "/manage/catalog/" + entity, json=values))
+
+
+def test_postulacion_to_review_audit_and_live_nora(native):
+    client, store = native
+    assert client.get(API + "/workspace").status_code == 401
+    enter(client, "local")
+    assert client.get(API + "/workspace").status_code == 403
+    assert client.get("/api/v1/academic/overview").status_code == 200
+    enter(client, "admin")
+    assert client.get(API + "/workspace").json()["role"] == "ADMIN"
+    catalog_input(client, "configuration", CLAVE="DOCUMENTOS_OBLIGATORIOS", VALOR="CEDULA")
+    account = {"first_name":"Persona", "last_name":"Ficticia", "email":"nueva@example.com", "role":"POSTULANTE"}
+    new_user = client.post(API + "/manage/users", json=account)
+    assert new_user.status_code == 201 and new_user.json()["portal_provisioning_required"]
+    assert client.post(API + "/manage/users", json=account).status_code == 409
+    enter(client, "coord")
+    assert client.get(API + "/workspace").json()["role"] == "COORDINADOR"
+    assert client.post(API + "/manage/users", json=account).status_code == 403
+    assert client.post(API + "/manage/catalog/configuration", json={"CLAVE": "A", "VALOR": "B"}).status_code == 403
+    start = day_now() - timedelta(days=1)
+    end = day_now() + timedelta(days=7)
+    p = catalog_input(client, "programs", CODIGO="P-NATIVO", NOMBRE="Maestría nativa")
+    call = catalog_input(client, "calls", ID_PROGRAMA=p, NOMBRE="Convocatoria abierta",
+                         FECHA_INICIO=str(start), FECHA_CIERRE=str(end), ESTADO="ACTIVA")
+    program = client.get(API + "/catalog")
+    assert program.status_code == 200, program.text
+    assert program.json()["programs"][0]["NOMBRE"] == "Maestría nativa"
+    catalog_input(client, "requirements", ID_CONVOCATORIA=call, DESCRIPCION="Documento de identidad",
+                  OBLIGATORIO=True)
+    course = catalog_input(client, "courses", ID_CONVOCATORIA=call, CODIGO="CUR-01",
+                           NOMBRE="Nivelación nativa", FECHA_LIMITE=str(end))
+    other_course = catalog_input(client, "courses", ID_CONVOCATORIA=call, CODIGO="CUR-02",
+                           NOMBRE="Otro curso", FECHA_LIMITE=str(end))
+    activity = catalog_input(client, "activities", ID_CURSO=course, TIPO="PROYECTO",
+                             TITULO="Trabajo nativo", FECHA_LIMITE=str(end), PONDERACION=100,
+                             REQUIERE_PDF=True)
+    other_activity = catalog_input(client, "activities", ID_CURSO=other_course, TIPO="PROYECTO",
+                             TITULO="Privado de otro curso", FECHA_LIMITE=str(end), PONDERACION=100)
+    assert not client.get(API + "/catalog").json()["activities"]
+    assert "PASSWORD_HASH" not in client.get(API + "/workspace").text
+
+    profile = {"identification":"FIC-0001", "city":"Quito"}
+    enter(client, "aspirante")
+    assert client.get("/api/v1/academic/overview").status_code == 409
+    assert client.put(API + "/me/profile", json=profile).status_code == 200
+    enroll_uri = API + "/me/enrollments"
+    assert client.post(enroll_uri, json={"course_id":course}).status_code == 409
+    pdf = b"%PDF-1.4 Ficticio"
+    upload_doc = API + "/me/documents?filename=identidad.pdf&kind=CEDULA"
+    assert client.post(upload_doc, headers={"Content-Type":"application/pdf"}, content=b"invalid").status_code == 422
+    document = identifier(client.post(upload_doc, headers={"Content-Type":"application/pdf"}, content=pdf))
+    assert client.post(enroll_uri, json={"course_id":course}).status_code == 409
+    enter(client, "otro-aspirante")
+    assert client.get(API + f"/files/documents/{document}").status_code == 404
+    assert client.get(API + "/workspace").json()["documents"] == []
+    enter(client, "coord")
+    assert client.put(API + f"/review/documents/{document}", json={"status":"APROBADO"}).status_code == 200
+    enter(client, "aspirante")
+    eid = identifier(client.post(enroll_uri, json={"course_id":course}))
+    assert client.post(enroll_uri, json={"course_id":course}).status_code == 409
+    assert [a["ID_ACTIVIDAD"] for a in client.get(API + "/workspace").json()["catalog"]["activities"]] == [activity]
+    assert "Trabajo nativo" in client.post(WA, json={"option":"plazos"}).json()["reply"]
+    assert "Privado de otro curso" not in client.post(WA, json={"option":"plazos"}).json()["reply"]
+    path = API + f"/me/evidence?filename=trabajo.pdf&kind=PROYECTO&enrollment_id={eid}"
+    assert client.post(path + f"&activity_id={other_activity}", headers={"Content-Type":"application/pdf"}, content=pdf).status_code == 404
+    evidence = identifier(client.post(path + f"&activity_id={activity}", headers={"Content-Type":"application/pdf"}, content=pdf))
+    assert "Trabajo nativo" not in client.post(WA, json={"option":"plazos"}).json()["reply"]
+
+    enter(client, "otro-tutor")
+    assert client.get(API + f"/files/evidence/{evidence}").status_code == 404
+    assert client.get(API + "/workspace").json()["evidence"] == []
+    enter(client, "coord")
+    assert client.put(API + f"/enrollments/{eid}/status", json={"status":"APROBADO"}).status_code == 409
+    tutor = next(row["ID_USUARIO"] for row in client.get(API + "/workspace").json()["tutors"] if row["NOMBRES"] == "tutor")
+    assert client.post(API + f"/enrollments/{eid}/tutors", json={"tutor_id": tutor}).status_code in (200, 201)
+    enter(client, "tutor")
+    assert client.get(API + f"/files/evidence/{evidence}").content == pdf
+    assert client.get(API + f"/files/documents/{document}").status_code == 403
+    assert client.post(API + f"/enrollments/{eid}/followups", json={"channel":"LLAMADA","result":"Atendido"}).status_code in (200,201)
+    assert client.put(API + f"/review/evidence/{evidence}", json={"status":"APROBADA","grade":92}).status_code == 200
+    enter(client, "coord")
+    assert client.put(API + f"/enrollments/{eid}/status", json={"status":"APROBADO"}).status_code == 200
+    report = client.get(API + "/export/enrollments")
+    assert report.status_code == 200 and "APROBADO" in report.text
+    work = client.get(API + "/workspace").json()
+    assert work["enrollments"][0]["CALIFICACION_ACTUAL"] == 92
+    assert work["enrollments"][0]["PORCENTAJE_AVANCE"] == 100
+    assert len(work["history"]) >= 4
+    assert {row["ESTADO_ENVIO"] for row in work["notices"]} == {"PENDIENTE"}
+    from app.admissions_notices import process
+    native_store = client.app.state.admissions
+    assert process(native_store, set())["SIMULADO"] == len(work["notices"])
+    assert process(native_store, set()) == {}
+    sent = []
+    def fake_send(email, subject, body):
+        sent.append(email)
+        return True
+    assert process(native_store, {"aspirante@example.com"}, fake_send)["ENVIADO"] == len(work["notices"])
+    assert set(sent) == {"aspirante@example.com"}
+    assert process(native_store, {"aspirante@example.com"}, fake_send) == {}
+    enter(client, "admin")
+    assert client.get(API + "/workspace").json()["audit"]
+    enter(client, "aspirante")
+    assert "aprobado" in client.post(WA, json={"option":"estado"}).json()["reply"]
+    with store.begin() as source:
+        source.execute(text("UPDATE USUARIOS SET ACTIVO=0 WHERE EMAIL='aspirante@example.com'"))
+    assert client.get(API + "/workspace").status_code == 403
+    assert "No puedo verificar" in client.post(WA, json={"option":"estado"}).json()["reply"]

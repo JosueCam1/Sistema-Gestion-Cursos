@@ -1,5 +1,8 @@
 # Integración del esquema de admisiones con el portal
 
+> Esta guía describe el puente de importación. Para el flujo nativo de lectura
+> y escritura, usa [Admisiones nativas](ADMISIONES_NATIVAS.md).
+
 El archivo [bdd.maestrias.sql](bdd.maestrias.sql) es el aporte original de
 [mil22-m](https://github.com/JosueCam1/Sistema-Gestion-Cursos/commit/910711c764091a6b11ef39d4dcd2995013b32d19).
 Se conserva sin cambios. El portal utiliza una proyección de sus datos en una
@@ -36,7 +39,7 @@ en SQL Server con intercalación insensible a mayúsculas.
 - Programas, convocatorias y sus requisitos, cursos, actividades, matrículas
   y tutorías tienen vínculos con los IDs originales. Los roles admitidos son
   ADMIN → administrador, TUTOR → profesor y POSTULANTE → estudiante.
-  COORDINADOR queda sin importar, porque el portal no posee ese rol separado.
+  Con la migración 0009, COORDINADOR se vincula al rol independiente coordinador.
   Un cambio de rol de una cuenta importada bloquea la cuenta y sus sesiones
   hasta que se revise. El teléfono fuente nunca habilita mensajes.
 - El esquema fuente no tiene paralelos. `M-<id>` es un identificador técnico

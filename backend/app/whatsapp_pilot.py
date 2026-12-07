@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import uuid4
+from os import environ
 from time import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -9,9 +10,10 @@ from sqlalchemy import and_, case, delete, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .admissions_nora import is_native_account, native_reply
 from .academic import ASSESSMENTS, published_item
 from .academic_models import AcademicItem, AcademicNotice, AcademicSubmission, TeachingAssignment
-from .mil22_models import MilCourse, MilEvidence, MilTutor
+from .mil22_models import MilCourse, MilEvidence, MilLink, MilTutor
 from .models import User, UserRole
 from .security import current_user, db_session, require_origin, user_roles
 from .whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotLink, PilotNotice, PilotSection
@@ -37,7 +39,12 @@ def require_student(user: User = Depends(current_user), db: Session = Depends(db
 
 
 def reminder_due_for(user_id):
-    return (PilotActivity.due_on >= pilot_today()) & (
+    old_only = true()
+    if environ.get("MIL22_NATIVE_DATABASE_URL", "").strip():
+        old_only = ~select(MilLink.source_id).where(
+            MilLink.entity == "user", MilLink.portal_id == user_id,
+        ).correlate(PilotEnrollment, PilotNotice).exists()
+    return old_only & (PilotActivity.due_on >= pilot_today()) & (
         PilotActivity.academic_item_id.is_(None) | select(AcademicItem.id).where(
             AcademicItem.id == PilotActivity.academic_item_id,
             AcademicItem.starts_at >= int(time()), AcademicItem.deleted != true(), published_item(),
@@ -128,7 +135,7 @@ class Invite(BaseModel):
 
 
 class AssistantInput(BaseModel):
-    option: Literal["pendientes", "plazos", "tutor", "avisos", "ayuda", "detalle"]
+    option: Literal["pendientes", "plazos", "tutor", "avisos", "ayuda", "detalle", "estado"]
     item_id: int | None = Field(default=None, gt=0, le=2147483647)
 
 
@@ -170,7 +177,9 @@ def mode(request: Request):
 
 
 @router.get("/me/groups")
-def my_groups(user: User = Depends(require_student), db: Session = Depends(db_session)):
+def my_groups(request: Request, user: User = Depends(require_student), db: Session = Depends(db_session)):
+    if is_native_account(db, request.app.state.admissions, user.id):
+        return []
     return [
         {"subject": section.subject, "section": section.section,
          "term": section.term, "invite_url": section.invite_url}
@@ -249,8 +258,11 @@ def save_consent(data: Consent, user: User = Depends(current_user), db: Session 
 
 @router.post("/me/assistant", dependencies=mutating)
 def assistant(
-    data: AssistantInput, user: User = Depends(require_student), db: Session = Depends(db_session),
+    data: AssistantInput, request: Request, user: User = Depends(require_student), db: Session = Depends(db_session),
 ):
+    reply = native_reply(db, request.app.state.admissions, user.id, data.option)
+    if reply is not None:
+        return {"reply": reply}
     if data.option == "detalle":
         if data.item_id is None:
             raise HTTPException(422, "Selecciona un tema o una asignación.")
@@ -280,7 +292,7 @@ def contextual_reply(db: Session, user_id: int, item_id: int) -> str:
 
 
 def assistant_reply(db: Session, linked_user_id: int, option: str) -> str:
-    if option == "ayuda":
+    if option in {"ayuda", "estado"}:
         reply = "Escribe 1 (Pendientes), 2 (Plazos), 3 (Tutor) o 4 (Avisos). Si necesitas ayuda adicional, contacta a coordinación desde el portal."
     elif option == "tutor":
         lines = []
@@ -330,7 +342,9 @@ def assistant_reply(db: Session, linked_user_id: int, option: str) -> str:
 
 
 @router.get("/me/notices", response_model=list[NoticeView])
-def my_notices(user: User = Depends(require_student), db: Session = Depends(db_session)):
+def my_notices(request: Request, user: User = Depends(require_student), db: Session = Depends(db_session)):
+    if is_native_account(db, request.app.state.admissions, user.id):
+        return []
     return list(db.scalars(select(PilotNotice).where(PilotNotice.user_id == user.id)
                            .order_by(PilotNotice.id.desc()).limit(50)))
 

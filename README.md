@@ -93,3 +93,9 @@ El [puente de integración](base.datos/INTEGRACION_PORTAL.md) reconcilia una
 base de admisiones de solo lectura con el portal. Preserva el script SQL Server
 original y documenta el ensayo reversible, las reglas de acceso y qué datos se
 sincronizan sin exponer documentos ni habilitar mensajes reales.
+
+### Admisiones nativas (opcional)
+
+[Guía del modo nativo](base.datos/ADMISIONES_NATIVAS.md): el backend consulta y
+escribe en la base de `mil22-m` y el portal refleja el flujo por rol. Mantén esta
+modalidad deshabilitada hasta validar una copia aislada de SQL Server.

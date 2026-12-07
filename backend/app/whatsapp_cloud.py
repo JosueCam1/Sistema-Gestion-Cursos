@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from .admissions_nora import native_reply
 from .models import User, UserRole
 from .security import db_session
 from .whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotInbound, PilotNotice
@@ -173,7 +174,7 @@ def update_cloud_status(db: Session, event: dict):
     db.commit()
 
 
-def handle_inbound(db: Session, cloud: CloudSettings, message: dict):
+def handle_inbound(db: Session, cloud: CloudSettings, message: dict, admissions=None):
     number = message.get("from")
     message_id = message.get("id")
     if (not isinstance(number, str) or number not in cloud.allowlist
@@ -217,8 +218,8 @@ def handle_inbound(db: Session, cloud: CloudSettings, message: dict):
 
     incoming = normalize("NFKD", body.casefold().strip())
     incoming = "".join(char for char in incoming if not 0x300 <= ord(char) <= 0x36F)
-    options = {"1": "pendientes", "2": "plazos", "3": "tutor", "4": "avisos",
-               "pendientes": "pendientes", "plazos": "plazos", "tutor": "tutor", "avisos": "avisos"}
+    options = {"1": "pendientes", "2": "plazos", "3": "tutor", "4": "avisos", "5": "estado",
+               "pendientes": "pendientes", "plazos": "plazos", "tutor": "tutor", "avisos": "avisos", "estado": "estado"}
     if incoming in {"baja", "stop"}:
         db.execute(update(PilotContact).where(PilotContact.user_id == user_id).values(opted_in=False))
         db.commit()
@@ -226,10 +227,13 @@ def handle_inbound(db: Session, cloud: CloudSettings, message: dict):
     else:
         context = re.fullmatch(r"nora ([1-9][0-9]{0,9})", incoming)
         item_id = int(context[1]) if context else None
-        if item_id is not None and item_id <= 2147483647:
-            reply = contextual_reply(db, user_id, item_id)
-        else:
-            reply = assistant_reply(db, user_id, options.get(incoming, "ayuda"))
+        option = options.get(incoming, "ayuda")
+        reply = native_reply(db, admissions, user_id, option)
+        if reply is None:
+            if item_id is not None and item_id <= 2147483647:
+                reply = contextual_reply(db, user_id, item_id)
+            else:
+                reply = assistant_reply(db, user_id, option)
 
     send_reply(cloud, number, reply)
 
@@ -256,7 +260,7 @@ def verify(
     return challenge
 
 
-def handle_events(db: Session, cloud: CloudSettings, payload: dict):
+def handle_events(db: Session, cloud: CloudSettings, payload: dict, admissions=None):
     if payload.get("object") != "whatsapp_business_account":
         return
     for entry in payload.get("entry", []):
@@ -267,7 +271,7 @@ def handle_events(db: Session, cloud: CloudSettings, payload: dict):
             for status in value.get("statuses", []):
                 update_cloud_status(db, status)
             for message in value.get("messages", []):
-                handle_inbound(db, cloud, message)
+                handle_inbound(db, cloud, message, admissions)
 
 
 @router.post("")
@@ -290,5 +294,5 @@ async def webhook(request: Request, db: Session = Depends(db_session)):
             raise ValueError()
     except ValueError:
         raise HTTPException(400, "Cuerpo JSON inválido.") from None
-    await run_in_threadpool(handle_events, db, cloud, payload)
+    await run_in_threadpool(handle_events, db, cloud, payload, request.app.state.admissions)
     return {"received": True}

@@ -99,10 +99,10 @@ def test_import_through_native_queries_and_portal_workflow(portal):
         assert not list(db.scalars(select(MilLink)))
     with Session(client.app.state.engine) as db, db.begin():
         result = sync(db, snapshot, "prueba-mil22", actor)
-        assert result["tutorias"] == 2 and result["roles_no_importados"] == 1
+        assert result["tutorias"] == 2 and result["usuarios"] == 5
     with Session(client.app.state.engine) as db, db.begin():
         sync(db, snapshot, "prueba-mil22", actor)
-        assert len(db.scalars(select(MilLink)).all()) == 8
+        assert len(db.scalars(select(MilLink)).all()) == 9
         student = db.get(MilLink, ("user", 30)).portal_id
         other = db.get(MilLink, ("user", 31)).portal_id
         course = db.get(MilLink, ("course", 40)).portal_id

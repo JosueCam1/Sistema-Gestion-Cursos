@@ -1,11 +1,12 @@
 from contextlib import asynccontextmanager
 from os import environ
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import academic, academic_email, auth, programs, whatsapp_pilot, whatsapp_cloud
+from . import academic, academic_email, admissions, auth, programs, whatsapp_pilot, whatsapp_cloud
+from .admissions_core import AdmissionsStore, legacy_only
 from .db import database_engine
 from .security import LoginLimiter
 
@@ -14,9 +15,13 @@ def create_app():
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.engine = database_engine()
+        app.state.admissions = None
         try:
+            app.state.admissions = AdmissionsStore.from_environment()
             yield
         finally:
+            if app.state.admissions is not None:
+                app.state.admissions.close()
             app.state.engine.dispose()
 
     docs_enabled = environ.get("API_DOCS_ENABLED", "false").lower() == "true"
@@ -51,8 +56,9 @@ def create_app():
         )
 
     app.include_router(auth.router, prefix="/api/v1")
-    app.include_router(programs.router, prefix="/api/v1")
-    app.include_router(academic.router, prefix="/api/v1")
+    app.include_router(programs.router, prefix="/api/v1", dependencies=[Depends(legacy_only)])
+    app.include_router(academic.router, prefix="/api/v1", dependencies=[Depends(legacy_only)])
+    app.include_router(admissions.router, prefix="/api/v1")
     if environ.get("WHATSAPP_PILOT_ENABLED") == "true":
         app.state.whatsapp_cloud = whatsapp_cloud.CloudSettings.from_env()
         app.include_router(whatsapp_pilot.router, prefix="/api/v1")
