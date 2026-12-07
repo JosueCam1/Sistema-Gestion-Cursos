@@ -166,6 +166,7 @@ def test_postulacion_to_review_audit_and_live_nora(native):
     assert client.put(API + f"/review/documents/{document}", json={"status":"APROBADO"}).status_code == 200
     enter(client, "aspirante")
     eid = identifier(client.post(enroll_uri, json={"course_id":course}))
+    assert client.get(API + "/workspace").json()["enrollments"][0]["TIENE_TUTOR_ACTIVO"] is False
     assert client.post(enroll_uri, json={"course_id":course}).status_code == 409
     assert [a["ID_ACTIVIDAD"] for a in client.get(API + "/workspace").json()["catalog"]["activities"]] == [activity]
     assert "Trabajo nativo" in client.post(WA, json={"option":"plazos"}).json()["reply"]
@@ -182,7 +183,9 @@ def test_postulacion_to_review_audit_and_live_nora(native):
     assert client.put(API + f"/enrollments/{eid}/status", json={"status":"APROBADO"}).status_code == 409
     tutor = next(row["ID_USUARIO"] for row in client.get(API + "/workspace").json()["tutors"] if row["NOMBRES"] == "tutor")
     assert client.post(API + f"/enrollments/{eid}/tutors", json={"tutor_id": tutor}).status_code in (200, 201)
+    assert client.get(API + "/workspace").json()["enrollments"][0]["TIENE_TUTOR_ACTIVO"] is True
     enter(client, "tutor")
+    assert client.get(API + "/workspace").json()["enrollments"][0]["TIENE_TUTOR_ACTIVO"] is True
     assert client.get(API + f"/files/evidence/{evidence}").content == pdf
     assert client.get(API + f"/files/documents/{document}").status_code == 403
     assert client.post(API + f"/enrollments/{eid}/followups", json={"channel":"LLAMADA","result":"Atendido"}).status_code in (200,201)

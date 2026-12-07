@@ -85,3 +85,18 @@
   .adm-nav .button { flex: 1 1 8rem; }
   .adm-banner h2 { font-size: 1.15rem; }
 }
+
+
+.adm-tutor-pending {
+  display: inline-block;
+  margin-inline-start: .4rem;
+  margin-block: .2rem;
+  border: 1px solid #e9c67d;
+  border-radius: 99px;
+  padding: .18rem .52rem;
+  background: #fff3d4;
+  color: #63400d;
+  font-size: .78rem;
+  font-weight: 650;
+  line-height: 1.3;
+}

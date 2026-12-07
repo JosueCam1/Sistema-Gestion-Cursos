@@ -13,7 +13,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
-from sqlalchemy import select, true
+from sqlalchemy import case, select, true
 
 from .admissions_core import NativeContext, native_actor, store_for
 from .security import current_user, db_session, password_hasher, require_origin
@@ -100,12 +100,25 @@ def public_catalog(request: Request):
 
 def enrollments(ctx, limit=MAX_ROWS):
     e, c, u = (ctx.tables[k] for k in ("INSCRIPCIONES_CURSO", "CURSOS_PREPARATORIOS", "USUARIOS"))
+    assignment = ctx.tables["ASIGNACIONES_TUTOR"]
+    tutor = u.alias("tutor_activo")
+    r = ctx.tables["ROLES"]
+    active_tutor = (select(assignment.c.ID_ASIGNACION)
+        .select_from(assignment.join(tutor, tutor.c.ID_USUARIO == assignment.c.ID_TUTOR)
+                     .join(r, r.c.ID_ROL == tutor.c.ID_ROL))
+        .where(assignment.c.ID_INSCRIPCION == e.c.ID_INSCRIPCION, assignment.c.ACTIVO == true(),
+               tutor.c.ACTIVO == true(), r.c.NOMBRE == "TUTOR")
+        .correlate(e).exists())
     q = (select(e, c.c.NOMBRE.label("NOMBRE_CURSO"),
-               (u.c.NOMBRES + " " + u.c.APELLIDOS).label("NOMBRE_POSTULANTE"))
+                (u.c.NOMBRES + " " + u.c.APELLIDOS).label("NOMBRE_POSTULANTE"),
+                case((active_tutor, 1), else_=0).label("TIENE_TUTOR_ACTIVO"))
          .select_from(e.join(c, c.c.ID_CURSO == e.c.ID_CURSO)
                       .join(u, u.c.ID_USUARIO == e.c.ID_POSTULANTE))
          .where(ctx.enrollment_scope(e)))
-    return rows(ctx.conn, q, e.c.ID_INSCRIPCION, limit=limit)
+    result = rows(ctx.conn, q, e.c.ID_INSCRIPCION, limit=limit)
+    for row in result:
+        row["TIENE_TUTOR_ACTIVO"] = bool(row["TIENE_TUTOR_ACTIVO"])
+    return result
 
 
 @router.get("/workspace")
@@ -133,8 +146,11 @@ def workspace(ctx: NativeContext = ctx_dep):
     evidence = [attachment_view(row, "URL_ARCHIVO", "evidence") for row in rows(conn, q_ev, ev.c.ID_EVIDENCIA, reverse=True)]
     x, f, h, alert, n = (t[k] for k in ("ASIGNACIONES_TUTOR", "SEGUIMIENTOS_TUTOR",
                              "HISTORIAL_TRAZABILIDAD", "ALERTAS_RIESGO", "NOTIFICACIONES_ENVIADAS"))
+    assignment_role = t["ROLES"]
     assignment_q = (select(x, (u.c.NOMBRES + " " + u.c.APELLIDOS).label("NOMBRE_TUTOR"))
-        .join(u, u.c.ID_USUARIO == x.c.ID_TUTOR).where(x.c.ID_INSCRIPCION.in_(scoped), x.c.ACTIVO == true()))
+        .join(u, u.c.ID_USUARIO == x.c.ID_TUTOR).join(assignment_role, assignment_role.c.ID_ROL == u.c.ID_ROL)
+        .where(x.c.ID_INSCRIPCION.in_(scoped), x.c.ACTIVO == true(), u.c.ACTIVO == true(),
+               assignment_role.c.NOMBRE == "TUTOR"))
     if ctx.role == "TUTOR":
         assignment_q = assignment_q.where(x.c.ID_TUTOR == ctx.actor_id)
     qf = select(f).where(f.c.ID_INSCRIPCION.in_(scoped))

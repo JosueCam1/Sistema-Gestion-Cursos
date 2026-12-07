@@ -70,6 +70,10 @@ const localEnglish = {
   "Guardar estado": "Save status",
   "Guardar revisión": "Save review",
   "Historial de la inscripción": "Enrollment history",
+  "Pendiente de asignar tutor": "Waiting for tutor assignment",
+  "Tutor asignado": "Tutor assigned",
+  "Coordinación te asignará un tutor. Tu inscripción ya está registrada.": "Coordination will assign you a tutor. Your enrollment is already registered.",
+  "Todavía no tienes inscripciones asignadas. Aparecerán aquí cuando Coordinación te asigne como tutor.": "You do not have any assigned enrollments yet. They will appear here once Coordination assigns you as their tutor.",
   "Identificación": "Identification",
   "Información académica del sistema de admisiones.": "Academic information from the admissions system.",
   "Inscripción": "Enrollment",
@@ -397,19 +401,29 @@ function Enrollments({ data, applicant, manage, busy, perform }) {
       <button type="submit" className="button button-primary" disabled={busy || !courseOptions.length}>{say("Inscribirme")}</button>
     </form>}
     {applicant && !data.profile && <p>{say("Guarda tu expediente antes de inscribirte.")}</p>}
-    {!rows.length && <Empty />}
+    {!rows.length && <Empty label={data.role === "TUTOR"
+      ? say("Todavía no tienes inscripciones asignadas. Aparecerán aquí cuando Coordinación te asigne como tutor.")
+      : undefined} />}
     <div className="adm-rows">
       {rows.map(row => {
         const assignments = (data.assignments ?? []).filter(item => item.ID_INSCRIPCION === row.ID_INSCRIPCION && item.ACTIVO);
+        // The current API provides an independent flag even when the assignment list is paginated.
+        // The fallback also keeps this build compatible with the existing small local demo.
+        const hasTutor = row.TIENE_TUTOR_ACTIVO ?? assignments.length > 0;
+        const waiting = !hasTutor && row.ESTADO_PROCESO === "EN_CURSO";
         return <details className="adm-row" key={row.ID_INSCRIPCION}>
           <summary><strong>{row.NOMBRE_CURSO ?? "#" + row.ID_CURSO}</strong>
-            {!applicant && row.NOMBRE_POSTULANTE && <> · {row.NOMBRE_POSTULANTE}</>} <Pill value={row.ESTADO_PROCESO} /></summary>
+            {!applicant && row.NOMBRE_POSTULANTE && <> · {row.NOMBRE_POSTULANTE}</>} <Pill value={row.ESTADO_PROCESO} />
+            {waiting && <span className="adm-tutor-pending">{say("Pendiente de asignar tutor")}</span>}
+          </summary>
           <div className="adm-meta">
             <span>{say("Progreso")}: {row.PORCENTAJE_AVANCE ?? 0}%</span>
             <span>{say("Calificación")}: {row.CALIFICACION_ACTUAL ?? "—"}</span>
             {!applicant && row.NIVEL_RIESGO && <span>{say("Riesgo")}: <Pill value={row.NIVEL_RIESGO} /></span>}
             <span>{say("Inscripción")}: {dateText(row.FECHA_INSCRIPCION, locale)}</span>
           </div>
+          {waiting && applicant && <p>{say("Coordinación te asignará un tutor. Tu inscripción ya está registrada.")}</p>}
+          {hasTutor && !assignments.length && <p>{say("Tutor asignado")}</p>}
           {assignments.length > 0 && <ul className="adm-inline-list">{assignments.map(item => <li key={item.ID_ASIGNACION ?? item.ID_TUTOR}>
             {say("Tutor")}: {item.NOMBRE_TUTOR ?? tutorOptions.find(([id]) => id === item.ID_TUTOR)?.[1] ?? "#" + item.ID_TUTOR}
           </li>)}</ul>}
