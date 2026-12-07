@@ -65,7 +65,7 @@ Abre http://127.0.0.1:18195. La contraseña de las cuentas ficticias es `Solo-De
 | Estudiante de Metodología | `estudiante-wa@example.com` |
 | Estudiante de Estadística | `otra-estudiante-wa@example.com` |
 
-La demostración crea una base aislada con cursos, un tema, una clase, un cuestionario y un aviso. Los canales externos quedan en simulación. Entra como estudiante de Metodología y abre **Calendario** o **Notificaciones**.
+La demostración crea una base aislada con cursos, un tema, una clase, un cuestionario y un aviso. Los canales externos quedan en simulación. Entra como estudiante de Metodología y abre **Plazos**, **Avisos** o **WhatsApp**. En WhatsApp puedes consultar a NORA con datos ficticios sin contactar a Meta.
 
 ## Demostración del frontend original
 

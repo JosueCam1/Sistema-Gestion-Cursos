@@ -1,17 +1,20 @@
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import uuid4
+from time import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StringConstraints
-from sqlalchemy import and_, select, true, update
+from sqlalchemy import and_, case, delete, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .academic_models import TeachingAssignment
+from .academic import ASSESSMENTS, published_item
+from .academic_models import AcademicItem, AcademicNotice, AcademicSubmission, TeachingAssignment
 from .models import User, UserRole
 from .security import current_user, db_session, require_origin, user_roles
-from .whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotNotice, PilotSection
+from .whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotLink, PilotNotice, PilotSection
+from .whatsapp_links import start_link
 
 router = APIRouter(prefix="/whatsapp/pilot", tags=["WhatsApp local"])
 mutating = [Depends(require_origin)]
@@ -26,6 +29,29 @@ def require_staff(user: User = Depends(current_user), db: Session = Depends(db_s
         raise HTTPException(403, "Esta acción requiere el rol de administrador.")
 
 
+def require_student(user: User = Depends(current_user), db: Session = Depends(db_session)):
+    if "estudiante" not in user_roles(db, user.id):
+        raise HTTPException(403, "Esta acción requiere el rol de estudiante.")
+    return user
+
+
+def reminder_due_for(user_id):
+    return (PilotActivity.due_on >= pilot_today()) & (
+        PilotActivity.academic_item_id.is_(None) | select(AcademicItem.id).where(
+            AcademicItem.id == PilotActivity.academic_item_id,
+            AcademicItem.starts_at >= int(time()), AcademicItem.deleted != true(), published_item(),
+            ~select(AcademicSubmission.item_id).where(
+                AcademicSubmission.item_id == AcademicItem.id, AcademicSubmission.user_id == user_id,
+            ).correlate(AcademicItem, PilotEnrollment, PilotNotice).exists(),
+        ).correlate(PilotActivity, PilotEnrollment, PilotNotice).exists()
+    )
+
+
+def reminder_due_flag(user_id):
+    # SQL Server uses CASE to project predicates as values.
+    return case((reminder_due_for(user_id), 1), else_=0)
+
+
 def eligible_recipients(db: Session):
     return db.execute(
         select(PilotActivity, PilotEnrollment.user_id)
@@ -37,7 +63,7 @@ def eligible_recipients(db: Session):
             PilotNotice.user_id == PilotEnrollment.user_id,
             PilotNotice.activity_id == PilotActivity.id,
         ))
-        .where(PilotActivity.reminder_on <= pilot_today(), PilotActivity.due_on >= pilot_today(), PilotActivity.enabled == true(),
+        .where(PilotActivity.reminder_on <= pilot_today(), reminder_due_for(PilotEnrollment.user_id), PilotActivity.enabled == true(),
                PilotContact.opted_in == true(), User.active == true(), PilotNotice.id.is_(None))
     ).all()
 
@@ -65,7 +91,8 @@ def enqueue_reminders(db: Session) -> int:
 
 def simulate_dispatch(db: Session) -> int:
     pending = db.execute(
-        select(PilotNotice.id, PilotContact.opted_in, User.active, UserRole.user_id, PilotEnrollment.user_id, PilotActivity.enabled)
+        select(PilotNotice.id, PilotContact.opted_in, User.active, UserRole.user_id, PilotEnrollment.user_id, PilotActivity.enabled,
+               reminder_due_flag(PilotNotice.user_id))
         .join(User, User.id == PilotNotice.user_id)
         .outerjoin(PilotContact, PilotContact.user_id == User.id)
         .join(PilotActivity, PilotActivity.id == PilotNotice.activity_id)
@@ -75,8 +102,8 @@ def simulate_dispatch(db: Session) -> int:
         .where(PilotNotice.status == "pendiente")
     ).all()
     sent = 0
-    for notice_id, opted_in, active, student_role, enrolled, enabled in pending:
-        eligible = bool(opted_in and active and student_role is not None and enrolled is not None and enabled)
+    for notice_id, opted_in, active, student_role, enrolled, enabled, due in pending:
+        eligible = bool(opted_in and active and student_role is not None and enrolled is not None and enabled and due)
         result = db.execute(update(PilotNotice).where(
             PilotNotice.id == notice_id, PilotNotice.status == "pendiente"
         ).values(
@@ -96,7 +123,11 @@ class Invite(BaseModel):
 
 
 class AssistantInput(BaseModel):
-    option: Literal["pendientes", "plazos", "tutor", "ayuda"]
+    option: Literal["pendientes", "plazos", "tutor", "avisos", "ayuda"]
+
+
+class LinkInput(BaseModel):
+    number: Annotated[str, StringConstraints(pattern=r"^\+[1-9][0-9]{7,14}$", max_length=16)]
 
 
 class Consent(BaseModel):
@@ -128,11 +159,12 @@ def student_sections(db: Session, user_id: int):
 def mode(request: Request):
     cloud = request.app.state.whatsapp_cloud
     return {"mode": "cloud" if cloud else "simulation",
-            "expires_at": cloud.expires_at if cloud else None}
+            "expires_at": cloud.expires_at if cloud else None,
+            "link_available": bool(cloud and cloud.active() and cloud.business_number)}
 
 
 @router.get("/me/groups")
-def my_groups(user: User = Depends(current_user), db: Session = Depends(db_session)):
+def my_groups(user: User = Depends(require_student), db: Session = Depends(db_session)):
     return [
         {"subject": section.subject, "section": section.section,
          "term": section.term, "invite_url": section.invite_url}
@@ -166,6 +198,27 @@ def student_contact(db: Session, user: User) -> PilotContact:
     return contact
 
 
+@router.get("/me/link")
+def link_status(user: User = Depends(require_student), db: Session = Depends(db_session)):
+    contact = db.get(PilotContact, user.id)
+    return {"linked": contact is not None, "last_digits": contact.number[-4:] if contact else None,
+            "enabled": bool(contact and contact.opted_in),
+            "last_link_id": contact.last_link_id if contact else None}
+
+
+@router.post("/me/link", status_code=201, dependencies=mutating)
+def create_link(data: LinkInput, request: Request, user: User = Depends(require_student),
+                db: Session = Depends(db_session)):
+    return start_link(db, user.id, data.number, request.app.state.whatsapp_cloud)
+
+
+@router.delete("/me/link", status_code=204, dependencies=mutating)
+def unlink(user: User = Depends(require_student), db: Session = Depends(db_session)):
+    db.execute(delete(PilotLink).where(PilotLink.user_id == user.id))
+    db.execute(delete(PilotContact).where(PilotContact.user_id == user.id))
+    db.commit()
+
+
 @router.get("/me/consent")
 def get_consent(user: User = Depends(current_user), db: Session = Depends(db_session)):
     return {"enabled": student_contact(db, user).opted_in}
@@ -180,15 +233,14 @@ def save_consent(data: Consent, user: User = Depends(current_user), db: Session 
 
 @router.post("/me/assistant", dependencies=mutating)
 def assistant(
-    data: AssistantInput, user: User = Depends(current_user), db: Session = Depends(db_session),
+    data: AssistantInput, user: User = Depends(require_student), db: Session = Depends(db_session),
 ):
-    student_contact(db, user)
     return {"reply": assistant_reply(db, user.id, data.option)}
 
 
 def assistant_reply(db: Session, linked_user_id: int, option: str) -> str:
     if option == "ayuda":
-        reply = "Elige Pendientes, Plazos o Tutor. Si necesitas ayuda adicional, contacta a coordinación desde el portal."
+        reply = "Escribe 1 (Pendientes), 2 (Plazos), 3 (Tutor) o 4 (Avisos). Si necesitas ayuda adicional, contacta a coordinación desde el portal."
     elif option == "tutor":
         lines = []
         for section in db.scalars(student_sections(db, linked_user_id)):
@@ -197,27 +249,39 @@ def assistant_reply(db: Session, linked_user_id: int, option: str) -> str:
                                   .order_by(User.name)).all()
             lines.append(f"{section.subject} ({section.section}): {', '.join(teachers) or section.tutor}.")
         reply = "\n".join(lines) or "Todavía no tienes un tutor asignado. Contacta a coordinación desde el portal."
+    elif option == "avisos":
+        titles = db.scalars(
+            select(AcademicNotice.title).where(AcademicNotice.recipient_id == linked_user_id)
+            .order_by(AcademicNotice.created_at.desc(), AcademicNotice.id.desc()).limit(5)
+        ).all()
+        reply = "\n".join(titles) or "No tienes avisos recientes."
+        if titles:
+            reply += "\nAbre el portal para leerlos completos."
     else:
         activities = (
-            select(PilotActivity, PilotSection.subject)
-            .join(PilotSection, PilotSection.id == PilotActivity.section_id)
+            select(AcademicItem, PilotSection.subject)
+            .join(PilotSection, PilotSection.id == AcademicItem.section_id)
             .join(PilotEnrollment, PilotEnrollment.section_id == PilotSection.id)
-            .where(PilotEnrollment.user_id == linked_user_id, PilotActivity.due_on >= pilot_today())
-            .order_by(PilotActivity.due_on, PilotActivity.id)
-            .limit(10)
+            .where(PilotEnrollment.user_id == linked_user_id, published_item(), AcademicItem.deleted != true(),
+                   AcademicItem.kind.in_(ASSESSMENTS), AcademicItem.starts_at >= int(time()),
+                   ~select(AcademicSubmission.item_id).where(
+                       AcademicSubmission.item_id == AcademicItem.id,
+                       AcademicSubmission.user_id == linked_user_id,
+                   ).exists())
+            .order_by(AcademicItem.starts_at, AcademicItem.id).limit(10)
         )
         rows = db.execute(activities).all()
         lines = [
             f"{subject}: {activity.title}"
-            + (f" · {activity.due_on:%d/%m/%Y}" if option == "plazos" else "")
+            + (f" · {datetime.fromtimestamp(activity.starts_at, timezone(timedelta(hours=-5))):%d/%m/%Y %H:%M} (Ecuador)" if option == "plazos" else "")
             for activity, subject in rows
         ]
-        reply = "\n".join(lines) or "No tienes actividades próximas en el piloto."
-    return reply
+        reply = "\n".join(lines) or "No tienes entregas pendientes con un plazo próximo."
+    return reply[:3900]
 
 
 @router.get("/me/notices", response_model=list[NoticeView])
-def my_notices(user: User = Depends(current_user), db: Session = Depends(db_session)):
+def my_notices(user: User = Depends(require_student), db: Session = Depends(db_session)):
     return list(db.scalars(select(PilotNotice).where(PilotNotice.user_id == user.id)
                            .order_by(PilotNotice.id.desc()).limit(50)))
 

@@ -20,7 +20,8 @@ from starlette.concurrency import run_in_threadpool
 from .models import User, UserRole
 from .security import db_session
 from .whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotInbound, PilotNotice
-from .whatsapp_pilot import assistant_reply
+from .whatsapp_pilot import assistant_reply, reminder_due_flag
+from .whatsapp_links import confirm_link
 
 router = APIRouter(prefix="/whatsapp/webhook", tags=["WhatsApp Cloud"])
 logger = logging.getLogger(__name__)
@@ -39,6 +40,7 @@ class CloudSettings:
     token: str = field(repr=False)
     app_secret: str = field(repr=False)
     verify_token: str = field(repr=False)
+    business_number: str | None = None
 
     @classmethod
     def from_env(cls):
@@ -52,6 +54,9 @@ class CloudSettings:
         missing = [f"WHATSAPP_{name}" for name, value in values.items() if not value]
         if missing:
             raise ValueError("Falta configurar " + ", ".join(missing))
+        business_number = environ.get("WHATSAPP_BUSINESS_NUMBER", "").strip().removeprefix("+")
+        if business_number and not PHONE.fullmatch(business_number):
+            raise ValueError("WHATSAPP_BUSINESS_NUMBER debe ser un número internacional.")
         started = datetime.fromisoformat(values["PILOT_START"])
         allowlist = frozenset(number.strip().removeprefix("+") for number in values["ALLOWLIST"].split(","))
         if (started.tzinfo is None or not re.fullmatch(r"v[0-9]+\.[0-9]+", values["GRAPH_VERSION"])
@@ -60,7 +65,7 @@ class CloudSettings:
             raise ValueError("Revisa fecha con zona, versión Graph, ID del número y lista de prueba.")
         return cls(started.astimezone(timezone.utc), values["GRAPH_VERSION"], values["PHONE_ID"],
                    allowlist, values["TEMPLATE"], values["LANGUAGE"], values["TOKEN"],
-                   values["APP_SECRET"], values["VERIFY_TOKEN"])
+                   values["APP_SECRET"], values["VERIFY_TOKEN"], business_number or None)
 
     @property
     def expires_at(self) -> datetime:
@@ -95,7 +100,8 @@ def dispatch(db: Session, cloud: CloudSettings) -> int:
     candidates = db.execute(
         select(PilotNotice.id, PilotActivity.title, PilotActivity.due_on,
                PilotContact.number, PilotContact.opted_in, User.active,
-               UserRole.user_id, PilotEnrollment.user_id, PilotActivity.enabled)
+               UserRole.user_id, PilotEnrollment.user_id, PilotActivity.enabled,
+               reminder_due_flag(PilotNotice.user_id))
         .join(PilotActivity, PilotActivity.id == PilotNotice.activity_id)
         .join(User, User.id == PilotNotice.user_id)
         .outerjoin(PilotContact, PilotContact.user_id == User.id)
@@ -105,11 +111,11 @@ def dispatch(db: Session, cloud: CloudSettings) -> int:
         .where(PilotNotice.status == "pendiente").order_by(PilotNotice.id).limit(25)
     ).all()
     sent = 0
-    for notice_id, title, date, phone, consent, active, student, enrolled, enabled in candidates:
+    for notice_id, title, date, phone, consent, active, student, enrolled, enabled, due in candidates:
         cloud.require_active()
         number = (phone or "").removeprefix("+")
         eligible = bool(consent and active and student is not None and enrolled is not None
-                        and enabled and number in cloud.allowlist)
+                        and enabled and due and number in cloud.allowlist)
         claim = db.execute(update(PilotNotice).where(
             PilotNotice.id == notice_id, PilotNotice.status == "pendiente",
         ).values(status="procesando" if eligible else "cancelado"))
@@ -174,7 +180,8 @@ def handle_inbound(db: Session, cloud: CloudSettings, message: dict):
             or not isinstance(message_id, str) or not 1 <= len(message_id) <= 255
             or message.get("group_id") or message.get("type") != "text"):
         return
-    body = message.get("text", {}).get("body")
+    text_payload = message.get("text")
+    body = text_payload.get("body") if isinstance(text_payload, dict) else None
     if not isinstance(body, str):
         return
     try:
@@ -182,6 +189,14 @@ def handle_inbound(db: Session, cloud: CloudSettings, message: dict):
     except (KeyError, ValueError, TypeError):
         return
     if not 0 <= age < 24 * 60 * 60:
+        return
+
+    code = re.fullmatch(r"(?i:VINCULAR) ([A-Za-z0-9_-]{32})", body.strip())
+    if code:
+        if cloud.business_number:
+            reply = confirm_link(db, number, code[1])
+            if reply:
+                send_reply(cloud, number, reply)
         return
 
     user_id = db.scalar(
@@ -202,17 +217,22 @@ def handle_inbound(db: Session, cloud: CloudSettings, message: dict):
 
     incoming = normalize("NFKD", body.casefold().strip())
     incoming = "".join(char for char in incoming if not 0x300 <= ord(char) <= 0x36F)
-    options = {"1": "pendientes", "2": "plazos", "3": "tutor",
-               "pendientes": "pendientes", "plazos": "plazos", "tutor": "tutor"}
+    options = {"1": "pendientes", "2": "plazos", "3": "tutor", "4": "avisos",
+               "pendientes": "pendientes", "plazos": "plazos", "tutor": "tutor", "avisos": "avisos"}
     if incoming in {"baja", "stop"}:
         db.execute(update(PilotContact).where(PilotContact.user_id == user_id).values(opted_in=False))
         db.commit()
         reply = "Desactivamos tus avisos por WhatsApp. Puedes activarlos de nuevo desde el portal."
     else:
         reply = assistant_reply(db, user_id, options.get(incoming, "ayuda"))
+
+    send_reply(cloud, number, reply)
+
+
+def send_reply(cloud, number, reply):
     try:
         cloud.send(number, {"type": "text", "text": {"body": reply}})
-    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, HTTPException):
         # Repeating an ambiguous request can send the same answer twice.
         logger.warning("No se pudo confirmar una respuesta del asistente.")
 

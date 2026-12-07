@@ -48,11 +48,11 @@ def client_factory(database):
     from contextlib import contextmanager
 
     @contextmanager
-    def open_client():
+    def open_client(*, connected_tasks=True):
         app = create_app()
         with TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN}) as client:
             with Session(app.state.engine) as db, db.begin():
-                seed(db, PASSWORD)
+                seed(db, PASSWORD, connected_tasks=connected_tasks)
             try:
                 yield client
             finally:
@@ -230,7 +230,7 @@ def test_email_publications_and_reminders(client_factory, monkeypatch):
 
 def test_academic_roles_calendar_content_and_private_feedback(client_factory):
     base = "/api/v1/academic"
-    with client_factory() as client:
+    with client_factory(connected_tasks=False) as client:
         login(client, 0)
         accounts = client.get(base + "/users").json()
         student_id = next(row["id"] for row in accounts if row["email"] == ACCOUNTS[1][0])
@@ -309,3 +309,102 @@ def test_academic_roles_calendar_content_and_private_feedback(client_factory):
         assert client.post("/api/v1/auth/session", json={
             "email": ACCOUNTS[1][0], "password": PASSWORD,
         }).status_code == 401
+
+def test_student_links_only_the_verified_number_and_can_unlink(client_factory, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
+    configure_cloud(monkeypatch, age_days=1)
+    other_number = "12025550102"
+    new_number = "12025550103"
+    monkeypatch.setenv("WHATSAPP_ALLOWLIST", f"{NUMBER},{other_number},{new_number}")
+    monkeypatch.setenv("WHATSAPP_BUSINESS_NUMBER", "+12025550109")
+    outbound = []
+
+    def fake_post(url, *, headers, json, timeout):
+        outbound.append(json)
+        return httpx.Response(200, request=httpx.Request("POST", url),
+                              json={"messages": [{"id": "test-confirmation"}]})
+
+    monkeypatch.setattr("app.whatsapp_cloud.httpx.post", fake_post)
+    with client_factory() as client:
+        uri = PILOT + "/me/link"
+        assert client.get(uri).status_code == 401
+        login(client, 3)
+        assert client.post(uri, json={"number": "+" + new_number}).status_code == 403
+        login(client, 1)
+        assert client.post(uri, json={"number": "+12025550999"}).status_code == 422
+        assert client.get(PILOT + "/mode").json()["link_available"]
+
+        def issue(number):
+            response = client.post(uri, json={"number": "+" + number})
+            assert response.status_code == 201, response.text
+            result = response.json()
+            url = urlsplit(result["url"])
+            assert (url.hostname, url.path) == ("wa.me", "/12025550109")
+            return result["request_id"], parse_qs(url.query)["text"][0]
+
+        def confirm(number, text):
+            assert webhook(client, messages=[{"id": "wa-link", "from": number, "type": "text",
+                           "timestamp": str(int(time())), "text": {"body": text}}]).status_code == 200
+
+        _, reserved = issue(other_number)
+        confirm(other_number, reserved)
+        assert outbound == []
+        _, old = issue(new_number)
+        identifier, latest = issue(new_number)
+        confirm(new_number, old)
+        confirm(NUMBER, latest)
+        assert client.get(uri).json()["last_digits"] == NUMBER[-4:]
+        assert outbound == []
+
+        confirm(new_number, latest)
+        confirm(new_number, latest)
+        assert len(outbound) == 1 and outbound[0]["to"] == new_number
+        assert client.get(uri).json() == {
+            "linked": True, "last_digits": new_number[-4:], "enabled": False, "last_link_id": identifier,
+        }
+        assert client.put(PILOT + "/me/consent", json={"enabled": True}).json() == {"enabled": True}
+        _, expired = issue(new_number)
+        import app.whatsapp_links as links
+        clock = time()
+        monkeypatch.setattr(links, "time", lambda: clock + 601)
+        confirm(new_number, expired)
+        assert len(outbound) == 1
+        assert client.delete(uri).status_code == 204
+        assert not client.get(uri).json()["linked"]
+        assert client.post(PILOT + "/me/assistant", json={"option": "plazos"}).status_code == 200
+        login(client, 2)
+        assert client.get(uri).json()["last_digits"] == other_number[-4:]
+
+
+def test_assistant_uses_only_current_academic_records(client_factory):
+    with client_factory() as client:
+        base = "/api/v1/academic"
+        login(client, 3)
+        section, = client.get(base + "/sections").json()
+        course = f"{base}/sections/{section['id']}"
+        soon = (datetime.now(timezone.utc) + timedelta(hours=5)).isoformat()
+        draft = {"kind": "tarea", "starts_at": soon, "published": False, "title": "No publicada"}
+        assert client.post(course + "/items", json=draft).status_code == 201
+        visible = {**draft, "title": "Entrega ya resuelta", "published": True}
+        item = client.post(course + "/items", json=visible).json()
+        assert client.post(course + "/notices", json={
+            "title": "Nuevo plazo", "body": "Detalle privado que solo se lee en el portal.",
+        }).status_code == 201
+
+        login(client, 1)
+        def reply(option):
+            response = client.post(PILOT + "/me/assistant", json={"option": option})
+            assert response.status_code == 200
+            return response.json()["reply"]
+        assert "Entrega ya resuelta" in reply("pendientes")
+        assert client.post(f"{base}/items/{item['id']}/submissions", json={"body": "Respuesta"}).status_code == 201
+        upcoming = reply("plazos")
+        assert "Borrador del proyecto" in upcoming and "Ecuador" in upcoming
+        assert not any(label in upcoming for label in ("Entrega ya resuelta", "No publicada", "Ejercicios"))
+        assert "Nuevo plazo" in reply("avisos")
+        assert "Detalle privado" not in reply("avisos")
+
+        login(client, 2)
+        assert "Nuevo plazo" not in reply("avisos")
+        assert "Ejercicios" in reply("pendientes")

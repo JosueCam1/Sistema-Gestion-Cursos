@@ -1,6 +1,6 @@
 from datetime import date
 
-from sqlalchemy import Boolean, Date, ForeignKey, Index, String, Unicode, UniqueConstraint, text
+from sqlalchemy import BigInteger, Boolean, Date, ForeignKey, Index, String, Unicode, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -31,6 +31,7 @@ class PilotContact(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
     number: Mapped[str] = mapped_column(String(16), unique=True)
     opted_in: Mapped[bool] = mapped_column(Boolean)
+    last_link_id: Mapped[str | None] = mapped_column(String(24))
 
 
 class PilotActivity(Base):
@@ -67,3 +68,12 @@ class PilotInbound(Base):
     __tablename__ = "wa_pilot_inbound"
 
     message_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+
+
+class PilotLink(Base):
+    __tablename__ = "wa_pilot_links"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    number: Mapped[str] = mapped_column(String(16))
+    digest: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[int] = mapped_column(BigInteger)

@@ -21,7 +21,7 @@ ACCOUNTS = (
 )
 
 
-def seed(db: Session, password: str, *, academic_demo: bool = False):
+def seed(db: Session, password: str, *, academic_demo: bool = False, connected_tasks: bool = True):
     if db.scalar(select(User.id).where(User.email.in_([account[0] for account in ACCOUNTS]))):
         raise ValueError("La base ya contiene cuentas del piloto. Usa una base de pruebas nueva.")
     password_hash = password_hasher.hash(password)
@@ -40,11 +40,21 @@ def seed(db: Session, password: str, *, academic_demo: bool = False):
         db.flush()
         if user.id == users[1].id:
             db.add(TeachingAssignment(section_id=section.id, user_id=users[3].id))
+        item_id = None
+        due_day = pilot_today() + timedelta(days=2)
+        if connected_tasks:
+            due = datetime.combine(due_day, time(17), tzinfo=timezone(timedelta(hours=-5)))
+            item = AcademicItem(section_id=section.id, author_id=users[0].id, kind="tarea",
+                                title=activity, body="Actividad ficticia de demostración.",
+                                starts_at=int(due.timestamp()), published=True)
+            db.add(item)
+            db.flush()
+            item_id = item.id
         db.add_all([
             PilotEnrollment(user_id=user.id, section_id=section.id),
             PilotContact(user_id=user.id, number=number, opted_in=opted_in),
             PilotActivity(section_id=section.id, title=activity, reminder_on=pilot_today(),
-                          due_on=pilot_today() + timedelta(days=2)),
+                          due_on=due_day, academic_item_id=item_id),
         ])
         if academic_demo and section_name == "A":
             seed_academic_examples(db, section.id, users[3].id, user.id)
