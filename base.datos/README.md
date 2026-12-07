@@ -69,8 +69,6 @@ El esquema consta de **17 tablas** organizadas en **7 módulos funcionales**:
 ---
 
 
----
-
 ## 3. Decisiones Técnicas y Reglas de Integridad (SQL Server)
 
 1. **Tipos de datos optimizados para T-SQL:**
