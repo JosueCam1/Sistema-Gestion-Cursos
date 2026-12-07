@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from .academic import ASSESSMENTS, published_item
 from .academic_models import AcademicItem, AcademicNotice, AcademicSubmission, TeachingAssignment
+from .mil22_models import MilCourse, MilEvidence, MilTutor
 from .models import User, UserRole
 from .security import current_user, db_session, require_origin, user_roles
 from .whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotLink, PilotNotice, PilotSection
@@ -42,6 +43,10 @@ def reminder_due_for(user_id):
             AcademicItem.starts_at >= int(time()), AcademicItem.deleted != true(), published_item(),
             ~select(AcademicSubmission.item_id).where(
                 AcademicSubmission.item_id == AcademicItem.id, AcademicSubmission.user_id == user_id,
+            ).correlate(AcademicItem, PilotEnrollment, PilotNotice).exists(),
+            ~select(MilEvidence.item_id).where(
+                MilEvidence.item_id == AcademicItem.id, MilEvidence.user_id == user_id,
+                MilEvidence.status.in_(("PENDIENTE", "APROBADA")),
             ).correlate(AcademicItem, PilotEnrollment, PilotNotice).exists(),
         ).correlate(PilotActivity, PilotEnrollment, PilotNotice).exists()
     )
@@ -280,9 +285,13 @@ def assistant_reply(db: Session, linked_user_id: int, option: str) -> str:
     elif option == "tutor":
         lines = []
         for section in db.scalars(student_sections(db, linked_user_id)):
-            teachers = db.scalars(select(User.name).join(TeachingAssignment, TeachingAssignment.user_id == User.id)
-                                  .where(TeachingAssignment.section_id == section.id, User.active == true())
-                                  .order_by(User.name)).all()
+            if db.get(MilCourse, section.id):
+                teachers = db.scalars(select(User.name).join(MilTutor, MilTutor.tutor_id == User.id)
+                    .where(MilTutor.section_id == section.id, MilTutor.student_id == linked_user_id,
+                           User.active == true()).order_by(User.name)).all()
+            else:
+                teachers = db.scalars(select(User.name).join(TeachingAssignment, TeachingAssignment.user_id == User.id)
+                    .where(TeachingAssignment.section_id == section.id, User.active == true()).order_by(User.name)).all()
             lines.append(f"{section.subject} ({section.section}): {', '.join(teachers) or section.tutor}.")
         reply = "\n".join(lines) or "Todavía no tienes un tutor asignado. Contacta a coordinación desde el portal."
     elif option == "avisos":
@@ -303,6 +312,10 @@ def assistant_reply(db: Session, linked_user_id: int, option: str) -> str:
                    ~select(AcademicSubmission.item_id).where(
                        AcademicSubmission.item_id == AcademicItem.id,
                        AcademicSubmission.user_id == linked_user_id,
+                   ).exists(),
+                   ~select(MilEvidence.item_id).where(
+                       MilEvidence.item_id == AcademicItem.id, MilEvidence.user_id == linked_user_id,
+                       MilEvidence.status.in_(("PENDIENTE", "APROBADA")),
                    ).exists())
             .order_by(AcademicItem.starts_at, AcademicItem.id).limit(10)
         )

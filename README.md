@@ -87,3 +87,9 @@ El portal conectado usa los roles **administrador**, **profesor** y **estudiante
 La fecha y hora de una actividad alimentan el calendario en hora de Ecuador. Para actividades con entrega, esa hora actúa como cierre y habilita un recordatorio el día anterior cuando la actividad está publicada. Los avisos manuales de **Enviar avisos** se registran en la bandeja del portal y se pueden encolar por correo cuando el canal está habilitado. El envío externo de recordatorios se configura por separado en la [guía de notificaciones](NOTIFICACIONES.md).
 
 Los materiales admiten un archivo PDF, PNG o JPEG por actividad, con límite de 8 MB y descarga autenticada. Las evaluaciones aceptan una entrega de texto por estudiante, con calificación manual, rúbrica y retroalimentación.
+## Base de admisiones aportada por mil22-m
+
+El [puente de integración](base.datos/INTEGRACION_PORTAL.md) reconcilia una
+base de admisiones de solo lectura con el portal. Preserva el script SQL Server
+original y documenta el ensayo reversible, las reglas de acceso y qué datos se
+sincronizan sin exponer documentos ni habilitar mensajes reales.

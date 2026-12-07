@@ -4,7 +4,7 @@ import { PortalFilePicker, materialTypes } from "../components/ui/PortalFilePick
 import { usePortalLanguage } from "../services/portalLanguage.jsx";
 import { useEffect, useRef, useState } from "react";
 import { NoraShortcut } from "../components/ui/NoraShortcut.jsx";
-import { apiRequest } from "../services/apiClient.js";
+import { apiBaseUrl, apiRequest } from "../services/apiClient.js";
 
 const assessmentKinds = ["tarea", "actividad", "cuestionario", "examen", "evaluacion"];
 const categories = {
@@ -96,6 +96,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraC
   const [items, setItems] = useState([]);
   const [members, setMembers] = useState([]);
   const [accounts, setAccounts] = useState([]);
+  const [tutoring, setTutoring] = useState([]);
   const [accountSearch, setAccountSearch] = useState("");
   const [cover, setCover] = useState({});
   const [inbox, setInbox] = useState([]);
@@ -119,12 +120,13 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraC
       try {
         const needsRoster = staff && sectionId && ["personas", "envio"].includes(page);
         const needsCover = staff && sectionId && page === "cursos";
-        const [courses, notices, people, roster, image] = await Promise.all([
+        const [courses, notices, people, roster, image, tutorRows] = await Promise.all([
           ["avisos", "cuentas"].includes(page) ? [] : read("/sections"),
           page === "avisos" ? read("/inbox") : [],
           admin && ["cuentas", "personas", "calendario"].includes(page) ? read("/users") : [],
           needsRoster ? read(`/sections/${sectionId}/members`) : [],
           needsCover ? read(`/sections/${sectionId}/cover`) : {},
+          staff && page === "personas" ? read("/mil22/tutoring") : [],
         ]);
         const scopedCourses = ["calendario", "tareas"].includes(page) ? courses :
           ["cursos", "personas"].includes(page) ? courses.filter((row) => String(row.id) === sectionId) : [];
@@ -141,6 +143,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraC
         setAccounts(people);
         setMembers(roster);
         setCover(image);
+        setTutoring(tutorRows);
         setItems(activities);
       } catch (failure) {
         if (signal.aborted) return;
@@ -275,6 +278,15 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraC
         {["cursos", "personas", "envio"].includes(page) && !section &&
           <p className="portal-empty">{t(sections.length ? "Selecciona un paralelo para continuar." : "No hay paralelos disponibles.")}</p>}
 
+        {page === "personas" && tutoring.length > 0 && <section className="card academic-detail">
+          <h3>{t("Seguimiento de admisiones")}</h3>
+          <ul className="connected-program-list">{tutoring.map((row, index) => <li key={index}>
+            <strong>{row.student}</strong><span>{row.course} · {t("Avance")}: {row.progress}% · {t("Riesgo")}: {row.risk}
+              {row.open_alerts != null && ` · ${t("Alertas abiertas")}: ${row.open_alerts}`}</span>
+            {row.latest_contact && <small>{t("Último contacto")}: {row.latest_contact}</small>}
+          </li>)}</ul>
+        </section>}
+
         {page === "cursos" && <>
           {admin && <details><summary>{t("Crear curso y paralelo")}</summary>
             <Form label="Crear curso" onSave={(data) => act(async () => {
@@ -287,6 +299,12 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraC
           </details>}
           {section && <>
             <h3>{section.subject}</h3>
+            {section.source_course && <><p>{t("Convocatoria")}: {section.source_course.call} · {section.source_course.code}</p>
+              {section.source_course.requirements.length > 0 && <details><summary>{t("Requisitos de la convocatoria")}</summary>
+                <ul>{section.source_course.requirements.map((row, index) => <li key={index}>{row.description}
+                  {row.required && ` · ${t("Obligatorio")}`}</li>)}</ul>
+              </details>}
+            </>}
             {section.cover && <img className="academic-cover" src={section.cover} alt="" referrerPolicy="no-referrer" />}
             {admin && <details><summary>{t("Editar curso")}</summary>
               <Form key={section.id} onSave={(data) => act(() => request(selectionPath, "PUT", data))}>
@@ -376,13 +394,14 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraC
 
         {page === "personas" && section && <>
           <ul>{members.map((member) => <li key={member.id}>{member.name} · {t(member.role)}
-            {admin && <button type="button" onClick={() => act(() =>
+            {admin && !(section.source_course && member.role === "estudiante") && <button type="button" onClick={() => act(() =>
               request(selectionPath + `/members/${member.id}?enabled=false`, "PUT"))}>{t("Retirar del curso")}</button>}
           </li>)}</ul>
           {admin && <Form label="Asignar cuenta al curso" onSave={(data) => act(() =>
             request(selectionPath + `/members/${data.user_id}`, "PUT"))}>
             <Select name="user_id" label="Cuenta" options={accounts
-              .filter((account) => account.active && !account.roles.includes("administrador"))
+              .filter((account) => account.active && !account.roles.includes("administrador") &&
+                (!section.source_course || account.roles.includes("profesor")))
               .map((account) => [account.id, `${account.name} · ${account.roles.map(t).join(", ")}`])} />
           </Form>}
           <h3>{t("Asistencia")}</h3>
@@ -399,13 +418,15 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraC
               {" "}<span className="portal-status" data-muted={!account.active}>{account.active ? t("Activa") : t("Suspendida")}</span>
               <small>{account.email}</small>
             </summary>
-            <AccountForm key={JSON.stringify(account)} account={account}
-              onSave={(data) => act(() => request(`/users/${account.id}`, "PUT", data))} />
+            {account.source_managed
+              ? <p>{t("La identidad se administra en admisiones.")}</p>
+              : <AccountForm key={JSON.stringify(account)} account={account}
+                  onSave={(data) => act(() => request(`/users/${account.id}`, "PUT", data))} />}
             <Form label="Restablecer contraseña" onSave={(data) => act(() =>
               request(`/users/${account.id}/password`, "PUT", data))}>
               <Text name="password" label="Contraseña nueva (mínimo 12 caracteres)" type="password" maxLength={256} />
             </Form>
-            {account.id !== profile.id && <button className="button button-light" type="button" onClick={() => {
+            {account.id !== profile.id && !account.source_managed && <button className="button button-light" type="button" onClick={() => {
               if (window.confirm(`¿Eliminar el acceso y los datos de contacto de ${account.name}?`)) {
                 act(() => request(`/users/${account.id}`, "DELETE"));
               }
@@ -422,14 +443,30 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraC
             </div>
           </header>
           <p className="whatsapp-pilot-reply">{selectedItem.body}</p>
+          {selectedItem.source_evaluation && <p>{t("Ponderación de admisiones")}: {selectedItem.source_evaluation.weight}%
+            {selectedItem.source_evaluation.requires_pdf && " · PDF"}</p>}
           {selectedItem.has_file && <a href={`/api/v1/academic/items/${selectedItem.id}/file`}>{t("Descargar material")}</a>}
           {assessmentKinds.includes(selectedItem.kind) && <>
             <h4>{staff ? t("Respuestas entregadas") : t("Mi respuesta")}</h4>
-            {detail.submissions.map((row) => <p key={row.user_id} className="whatsapp-pilot-reply">{staff && `Cuenta ${row.user_id} · `}{row.body}</p>)}
-            {!staff && !detail.submissions.length && <Form label="Entregar respuesta" onSave={(data) => act(async () => {
-              await request(`/items/${selectedItem.id}/submissions`, "POST", data);
-              await openItem(selectedItem);
-            })}><Area name="body" label="Respuesta" required maxLength={4000} /></Form>}
+            {detail.submissions.map((row) => <div key={row.user_id} className="whatsapp-pilot-reply">
+              {staff && <span>{t("Cuenta")} {row.user_id} · </span>}
+              {row.source_status ? <span>{t("Estado en admisiones")}: {row.source_status}
+                {row.source_grade != null && ` · ${row.source_grade}/100`}</span> :
+                row.filename ? <a href={apiBaseUrl.replace(/\/$/, "") +
+                  `/academic/items/${selectedItem.id}/submissions/${row.user_id}/pdf`}>{row.filename}</a> : row.body}
+            </div>)}
+            {!staff && !detail.submissions.some((row) => row.source_status !== "RECHAZADA") &&
+              (selectedItem.source_evaluation?.requires_pdf
+                ? <MaterialUpload pdfOnly disabled={busy || loadingContent} onSave={(file) =>
+                    act(async () => {
+                      await apiRequest(`/academic/items/${selectedItem.id}/submissions/pdf?filename=${encodeURIComponent(file.name)}`,
+                        { method: "POST", headers: { "Content-Type": file.type }, body: file });
+                      await openItem(selectedItem);
+                    }, "Archivo guardado.")} />
+                : <Form label="Entregar respuesta" onSave={(data) => act(async () => {
+                    await request(`/items/${selectedItem.id}/submissions`, "POST", data);
+                    await openItem(selectedItem);
+                  })}><Area name="body" label="Respuesta" required maxLength={4000} /></Form>)}
           </>}
           {detail.grades.map((grade) => <p key={grade.user_id}>{t("Calificación:")} {grade.score}/100 · {grade.rubric} · {grade.feedback}</p>)}
           {selectedItem.kind === "tema" && <>
@@ -469,15 +506,15 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraC
   </div>;
 }
 
-function MaterialUpload({ disabled, onSave }) {
+function MaterialUpload({ disabled, onSave, pdfOnly = false }) {
   const { t } = usePortalLanguage();
   const [file, setFile] = useState(null);
   return <form className="academic-form" onSubmit={async (event) => {
     event.preventDefault();
     if (file && !disabled && await onSave(file)) setFile(null);
   }}>
-    <PortalFilePicker file={file} onChange={setFile} types={materialTypes} maxMiB={8}
-      disabled={disabled} help={t("Archivo PDF, PNG o JPEG (máximo 8 MB)")} />
+    <PortalFilePicker file={file} onChange={setFile} types={pdfOnly ? ["application/pdf"] : materialTypes} maxMiB={8}
+      disabled={disabled} help={t(pdfOnly ? "Entrega un PDF de hasta 8 MB." : "Archivo PDF, PNG o JPEG (máximo 8 MB)")} />
     <button type="submit" className="button button-light" disabled={!file || disabled}>{t("Guardar archivo")}</button>
   </form>;
 }

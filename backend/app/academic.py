@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import json
 from os import environ
 from urllib.parse import quote
 from uuid import uuid4
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from .academic_models import (AcademicAttendance, AcademicComment, AcademicCover, AcademicGrade,
                               AcademicFile, AcademicItem, AcademicNotice, AcademicSubmission, TeachingAssignment)
+from .mil22_models import MilActivity, MilCourse, MilEnrollment, MilEvidence, MilLink, MilTutor, PortalEvidenceFile
 from .models import LoginSession, Program, User, UserRole, UserPreferences
 from .security import current_user, db_session, password_hasher, require_origin, user_roles
 from .whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotSection
@@ -138,9 +140,16 @@ def fields(record, *names):
     return {name: getattr(record, name) for name in names}
 
 
+def source_evaluation(native):
+    return {"type": native.source_type, "weight": float(native.weight),
+            "requires_pdf": native.requires_pdf} if native else None
+
+
 def view_item(item, db):
+    native = db.get(MilActivity, item.id)
     return {**fields(item, "id", "section_id", "author_id", "parent_id", "kind",
                      "title", "body", "starts_at", "published"),
+            "source_evaluation": source_evaluation(native),
             "has_file": db.scalar(select(AcademicFile.item_id).where(AcademicFile.item_id == item.id)) is not None}
 
 
@@ -153,7 +162,13 @@ def save(db):
 
 
 def user_view(db, user):
-    return {**fields(user, "id", "name", "email", "active"), "roles": user_roles(db, user.id)}
+    return {**fields(user, "id", "name", "email", "active"), "roles": user_roles(db, user.id),
+            "source_managed": identity_is_managed(db, user.id)}
+
+
+def identity_is_managed(db, user_id):
+    return db.scalar(select(MilLink.source_id).where(
+        MilLink.entity == "user", MilLink.portal_id == user_id)) is not None
 
 
 def target_user(db, user_id):
@@ -193,6 +208,8 @@ def create_account(data: AccountCreate, db: Session = db_dep):
 
 @router.put("/users/{user_id}", dependencies=writes)
 def edit_account(user_id: int, data: AccountInput, actor: User = Depends(admin_only), db: Session = db_dep):
+    if identity_is_managed(db, user_id):
+        raise HTTPException(409, "Edita la identidad y el acceso desde la base de admisiones.")
     user = target_user(db, user_id)
     if actor.id == user_id and (not data.active or data.role != "administrador"):
         raise HTTPException(409, "Conserva tu cuenta de administrador activa.")
@@ -219,6 +236,8 @@ def reset_password(user_id: int, data: PasswordInput, db: Session = db_dep):
 
 @router.delete("/users/{user_id}", status_code=204, dependencies=writes)
 def remove_account(user_id: int, actor: User = Depends(admin_only), db: Session = db_dep):
+    if identity_is_managed(db, user_id):
+        raise HTTPException(409, "Retira esta cuenta en la base de admisiones.")
     if actor.id == user_id:
         raise HTTPException(409, "No puedes retirar tu propia cuenta de administrador.")
     user = target_user(db, user_id)
@@ -289,6 +308,48 @@ def overview(user: User = user_dep, db: Session = db_dep):
     return {"metrics": metrics, "upcoming": [dict(row._mapping) for row in upcoming]}
 
 
+def mil22_course_view(db, identifier):
+    course = db.get(MilCourse, identifier)
+    if not course:
+        return None
+    return {"program_id": course.program_id, "call": course.call_name,
+            "code": course.code, "deadline": course.deadline, "requirements": json.loads(course.requirements)}
+
+
+@router.get("/mil22/me")
+def my_mil22_enrollments(user: User = user_dep, db: Session = db_dep):
+    if "estudiante" not in user_roles(db, user.id):
+        raise HTTPException(403, "Esta consulta requiere una cuenta de estudiante.")
+    rows = db.execute(select(MilEnrollment, MilCourse, PilotSection, Program)
+        .join(MilCourse, MilCourse.section_id == MilEnrollment.section_id)
+        .join(PilotSection, PilotSection.id == MilCourse.section_id)
+        .join(Program, Program.id == MilCourse.program_id)
+        .where(MilEnrollment.user_id == user.id).order_by(PilotSection.subject)).all()
+    return [{"course": section.subject, "program": program.name, "call": course.call_name,
+             "deadline": course.deadline, "status": row.status, "progress": float(row.progress),
+             "grade": float(row.grade)} for row, course, section, program in rows]
+
+
+@router.get("/mil22/tutoring")
+def mil22_tutoring(user: User = user_dep, db: Session = db_dep):
+    roles = user_roles(db, user.id)
+    if "profesor" not in roles and "administrador" not in roles:
+        raise HTTPException(403, "Esta consulta corresponde al equipo académico.")
+    query = (select(MilEnrollment, User.name, PilotSection.subject)
+        .join(User, User.id == MilEnrollment.user_id)
+        .join(PilotSection, PilotSection.id == MilEnrollment.section_id)
+        .join(PilotEnrollment, (PilotEnrollment.section_id == MilEnrollment.section_id)
+             & (PilotEnrollment.user_id == MilEnrollment.user_id)))
+    if "administrador" not in roles:
+        query = query.join(MilTutor, (MilTutor.section_id == MilEnrollment.section_id)
+                           & (MilTutor.student_id == MilEnrollment.user_id)).where(MilTutor.tutor_id == user.id)
+    return [{"student": name, "course": course, "risk": row.risk, "status": row.status,
+             "progress": float(row.progress),
+             "open_alerts": row.open_alerts if "administrador" in roles else None,
+             "latest_contact": row.latest_contact if "administrador" in roles else None}
+            for row, name, course in db.execute(query.order_by(User.name).limit(300))]
+
+
 @router.get("/sections")
 def sections(user: User = user_dep, db: Session = db_dep):
     roles = user_roles(db, user.id)
@@ -297,6 +358,7 @@ def sections(user: User = user_dep, db: Session = db_dep):
     )
     return [
         {**fields(section, "id", "subject", "section", "term"),
+         "source_course": mil22_course_view(db, section.id),
          "cover": cover.approved_url if (cover := db.get(AcademicCover, section.id)) else None,
          "teacher_ids": list(db.scalars(select(TeachingAssignment.user_id).where(
              TeachingAssignment.section_id == section.id))) if "administrador" in roles else []}
@@ -330,6 +392,8 @@ def membership(section_id: int, user_id: int, enabled: bool = True, db: Session 
     user = target_user(db, user_id)
     roles = user_roles(db, user_id)
     if "estudiante" in roles:
+        if db.get(MilCourse, section_id):
+            raise HTTPException(409, "Gestiona esta inscripción en la base de admisiones.")
         model = PilotEnrollment
     elif "profesor" in roles:
         model = TeachingAssignment
@@ -363,10 +427,12 @@ def list_items(section_id: int, user: User = user_dep, db: Session = db_dep):
     if not can_teach(db, user, section_id):
         q = q.where(published_item())
     file_ids = select(AcademicFile.item_id).where(AcademicFile.item_id == AcademicItem.id)
+    query = q.outerjoin(MilActivity, MilActivity.item_id == AcademicItem.id).add_columns(
+        case((file_ids.exists(), True), else_=False), MilActivity)
     return [{**fields(item, "id", "section_id", "author_id", "parent_id", "kind",
-                      "title", "body", "starts_at", "published"), "has_file": has_file}
-            for item, has_file in db.execute(q.add_columns(case((file_ids.exists(), True), else_=False)))
-            ]
+                      "title", "body", "starts_at", "published"), "has_file": has_file,
+             "source_evaluation": source_evaluation(native)}
+            for item, has_file, native in db.execute(query)]
 
 
 def apply_item(db, item, data):
@@ -610,7 +676,22 @@ def submissions(item_id: int, user: User = user_dep, db: Session = db_dep):
     query = select(AcademicSubmission).where(AcademicSubmission.item_id == item.id)
     if not can_teach(db, user, item.section_id):
         query = query.where(AcademicSubmission.user_id == user.id)
-    return [fields(row, "user_id", "body", "submitted_at") for row in db.scalars(query)]
+    output = []
+    ids = set()
+    staff = can_teach(db, user, item.section_id)
+    for row in db.scalars(query):
+        ids.add(row.user_id)
+        names = db.scalar(select(PortalEvidenceFile.filename).where(
+            PortalEvidenceFile.item_id == item.id, PortalEvidenceFile.user_id == row.user_id))
+        output.append({**fields(row, "user_id", "body", "submitted_at"), "filename": names})
+    source = select(MilEvidence).where(MilEvidence.item_id == item.id)
+    if not staff:
+        source = source.where(MilEvidence.user_id == user.id)
+    for row in db.scalars(source):
+        if row.user_id not in ids:
+            output.append({"user_id": row.user_id, "source_status": row.status,
+                           "source_grade": float(row.grade) if row.grade is not None else None})
+    return output
 
 
 @router.post("/items/{item_id}/submissions", status_code=201, dependencies=writes)
@@ -621,7 +702,59 @@ def submit_answer(item_id: int, data: CommentInput, user: User = user_dep, db: S
         fail_missing()
     if item.starts_at and time() > item.starts_at:
         raise HTTPException(409, "Ya pasó el plazo de entrega.")
+    if (prior := db.get(MilEvidence, (item.id, user.id))) and prior.status != "RECHAZADA":
+        raise HTTPException(409, "Ya existe una evidencia registrada en admisiones.")
+    native = db.get(MilActivity, item.id)
+    if native and native.requires_pdf:
+        raise HTTPException(422, "Esta asignación requiere un PDF.")
     row = AcademicSubmission(item_id=item.id, user_id=user.id, body=data.body, submitted_at=int(time()))
     db.add(row)
     save(db)
     return fields(row, "user_id", "body", "submitted_at")
+
+@router.post("/items/{item_id}/submissions/pdf", status_code=201, dependencies=writes)
+async def submit_pdf(item_id: int, request: Request, filename: str, user: User = user_dep, db: Session = db_dep):
+    item = get_item(db, user, item_id)
+    native = db.get(MilActivity, item.id)
+    if (not native or not native.requires_pdf or not item.published
+            or "estudiante" not in user_roles(db, user.id) or not enrolled(db, item.section_id, user.id)):
+        fail_missing()
+    if item.starts_at and time() > item.starts_at:
+        raise HTTPException(409, "Ya pasó el plazo de entrega.")
+    prior = db.get(MilEvidence, (item.id, user.id))
+    if (prior and prior.status != "RECHAZADA") or db.get(AcademicSubmission, (item.id, user.id)):
+        raise HTTPException(409, "La actividad ya tiene una entrega registrada.")
+    if (request.headers.get("content-type") != "application/pdf" or not 5 <= len(filename) <= 160
+            or not filename.lower().endswith(".pdf") or any(ord(ch) < 32 or ch in "/\\" for ch in filename)):
+        raise HTTPException(422, "Selecciona un archivo PDF con un nombre válido.")
+    buffer = bytearray()
+    async for chunk in request.stream():
+        if len(buffer) + len(chunk) > MAX_FILE_SIZE:
+            raise HTTPException(413, "El archivo supera 8 MB.")
+        buffer.extend(chunk)
+    if not buffer.startswith(b"%PDF-"):
+        raise HTTPException(422, "El archivo no tiene el formato PDF.")
+    db.add(AcademicSubmission(item_id=item.id, user_id=user.id, body="", submitted_at=int(time())))
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "La actividad ya tiene una entrega registrada.") from None
+    db.add(PortalEvidenceFile(item_id=item.id, user_id=user.id, filename=filename, data=bytes(buffer)))
+    save(db)
+    return {"filename": filename}
+
+
+@router.get("/items/{item_id}/submissions/{student_id}/pdf")
+def download_submission(item_id: int, student_id: int, user: User = user_dep, db: Session = db_dep):
+    item = get_item(db, user, item_id)
+    if student_id != user.id and not can_teach(db, user, item.section_id):
+        fail_missing()
+    document = db.get(PortalEvidenceFile, (item_id, student_id))
+    if not document:
+        fail_missing()
+    return Response(document.data, media_type="application/pdf", headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(document.filename, safe=""),
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
+    })

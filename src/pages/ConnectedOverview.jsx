@@ -31,6 +31,7 @@ const quickLinks = {
 export function ConnectedOverview({ role, onNavigate, onSessionExpired }) {
   const { locale, t } = usePortalLanguage();
   const [data, setData] = useState(null);
+  const [sourceEnrollments, setSourceEnrollments] = useState([]);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
@@ -43,6 +44,9 @@ export function ConnectedOverview({ role, onNavigate, onSessionExpired }) {
         if (failure.status === 401) onSessionExpired();
         else setError(failure.message || "No se pudo cargar el resumen.");
       });
+    if (role === "estudiante") apiRequest("/academic/mil22/me", { signal })
+      .then((rows) => { if (!signal.aborted) setSourceEnrollments(rows); })
+      .catch(() => { if (!signal.aborted) setSourceEnrollments([]); });
     return () => controller.abort();
   }, [role, refresh, onSessionExpired]);
 
@@ -94,6 +98,14 @@ export function ConnectedOverview({ role, onNavigate, onSessionExpired }) {
       </ul> : <p>{t("No tienes actividades próximas.")}</p>}
       <button type="button" className="button button-light" onClick={() => onNavigate("calendario")}>
         {role === "profesor" ? t("Ver agenda") : t("Ver plazos")}</button>
+    </Section>}
+    {role === "estudiante" && sourceEnrollments.length > 0 && <Section marker="04" title={t("Mi avance en admisiones")}>
+      <ul className="connected-overview-list">
+        {sourceEnrollments.map((row, index) => <li key={index}>
+          <div><strong>{row.course}</strong><small>{row.program} · {row.call}</small></div>
+          <span>{t("Avance")}: {row.progress}% · {row.grade}/100 · {row.status}</span>
+        </li>)}
+      </ul>
     </Section>}
   </>;
 }

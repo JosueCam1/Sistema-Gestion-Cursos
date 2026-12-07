@@ -22,7 +22,7 @@ export function ConnectedProfile({ profile, initials, roles, onProfileChange, on
   const [waiting, setWaiting] = useState("");
   const [language, setLanguage] = useState(profile.locale || "es");
   const [photo, setPhoto] = useState(null);
-  const admin = profile.roles.includes("administrador");
+  const admin = profile.roles.includes("administrador") && !profile.source_managed;
   const tr = (es, en) => profile.locale === "en" ? en : es;
 
   async function save(area, request, success) {
@@ -64,7 +64,9 @@ export function ConnectedProfile({ profile, initials, roles, onProfileChange, on
     <Section marker="01" title={tr("Datos de la cuenta", "Account details")}>
       <p className="profile-help">{admin
         ? tr("Puedes corregir tu nombre y tu correo institucional.", "You can change your name and institutional email.")
-        : tr("Solo administración puede cambiar tu nombre o tu correo.", "Only an administrator can change your name or email.")}</p>
+        : profile.source_managed
+          ? tr("Tu nombre y correo se administran en admisiones.", "Admissions manages your name and email.")
+          : tr("Solo administración puede cambiar tu nombre o tu correo.", "Only an administrator can change your name or email.")}</p>
       {admin ? <form key={profile.name + "\n" + profile.email} className="auth-form profile-form" onSubmit={updateIdentity}>
         <div className="profile-fields">
           <label className="field"><span>{tr("Nombre completo", "Full name")}</span>

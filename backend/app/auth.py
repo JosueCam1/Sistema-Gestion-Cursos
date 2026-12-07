@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from .mil22_models import MilLink
 from .models import LoginSession, User, UserPreferences
 from .security import (
     COOKIE_NAME, COOKIE_PATH, SESSION_SECONDS, current_user, db_session, digest,
@@ -36,6 +37,7 @@ class Profile(BaseModel):
     roles: list[str]
     locale: Locale = "es"
     avatar_version: str | None = None
+    source_managed: bool = False
 
 
 class ProfilePatch(BaseModel):
@@ -47,7 +49,9 @@ class ProfilePatch(BaseModel):
 
 def profile_for(db: Session, user: User) -> Profile:
     preferences = db.get(UserPreferences, user.id)
-    return Profile(id=user.id, name=user.name, email=user.email, roles=user_roles(db, user.id),
+    managed = db.scalar(select(MilLink.source_id).where(
+        MilLink.entity == "user", MilLink.portal_id == user.id)) is not None
+    return Profile(id=user.id, name=user.name, email=user.email, roles=user_roles(db, user.id), source_managed=managed,
                    locale=preferences.locale if preferences else "es",
                    avatar_version=preferences.avatar_version if preferences else None)
 
@@ -123,8 +127,11 @@ def me(response: Response, user: User = Depends(current_user), db: Session = Dep
 def update_me(data: ProfilePatch, response: Response, user: User = Depends(current_user),
               db: Session = Depends(db_session)) -> Profile:
     changes = data.model_dump(exclude_unset=True)
-    if {"name", "email"} & changes.keys() and "administrador" not in user_roles(db, user.id):
-        raise HTTPException(403, "Solo administración puede cambiar el nombre o el correo.")
+    if {"name", "email"} & changes.keys():
+        if "administrador" not in user_roles(db, user.id):
+            raise HTTPException(403, "Solo administración puede cambiar el nombre o el correo.")
+        if db.scalar(select(MilLink.source_id).where(MilLink.entity == "user", MilLink.portal_id == user.id)) is not None:
+            raise HTTPException(409, "Actualiza la identidad en la base de admisiones.")
     if any(value is None for value in changes.values()):
         raise HTTPException(422, "Los campos del perfil no pueden quedar vacíos.")
     if "name" in changes:
