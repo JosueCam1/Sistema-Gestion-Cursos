@@ -68,27 +68,10 @@ El esquema consta de **17 tablas** organizadas en **7 módulos funcionales**:
 
 ---
 
-## 3. Diagrama Entidad-Relación (Resumen de Cardinalidades)
-
-```text
-ROLES (1) ────────< (N) USUARIOS
-                         │
-                         ├── (1:1) ── POSTULANTES_PERFIL
-                         │                 │
-                         │                 ├── (1:N) ── DOCUMENTOS_PERSONALES
-                         │                 └── (1:N) ── INSCRIPCIONES_CURSO
-                         │                                   │
-PROGRAMAS_MAESTRIA (1) ──< (N) CONVOCATORIAS                  ├── (1:N) ── ASIGNACIONES_TUTOR >── USUARIOS (Tutor)
-                                │                            ├── (1:N) ── EVIDENCIAS_ENTREGA >── ACTIVIDADES_CURSO
-                                ├── (1:N) ── REQUISITOS      ├── (1:N) ── SEGUIMIENTOS_TUTOR
-                                └── (1:N) ── CURSOS_PREP. ───┼── (1:N) ── HISTORIAL_TRAZABILIDAD
-                                                 │           ├── (1:N) ── ALERTAS_RIESGO
-                                                 └── (1:N) ──┴── (1:N) ── NOTIFICACIONES_ENVIADAS
-```
 
 ---
 
-## 4. Decisiones Técnicas y Reglas de Integridad (SQL Server)
+## 3. Decisiones Técnicas y Reglas de Integridad (SQL Server)
 
 1. **Tipos de datos optimizados para T-SQL:**
    - Identificadores autoincrementales mediante `INT IDENTITY(1,1)` para catálogos/entidades maestras y `BIGINT IDENTITY(1,1)` para tablas de alto crecimiento histórico (`HISTORIAL_TRAZABILIDAD`, `NOTIFICACIONES_ENVIADAS`, `ALERTAS_RIESGO`, `BITACORA_AUDITORIA`).
@@ -105,7 +88,7 @@ PROGRAMAS_MAESTRIA (1) ──< (N) CONVOCATORIAS                  ├── (1:N
 
 ---
 
-## 5. Mapeo con Reportes e Indicadores del Sistema
+## 4. Mapeo con Reportes e Indicadores del Sistema
 
 | Requerimiento Funcional | Tablas Fuente Principales |
 | :--- | :--- |
@@ -116,7 +99,7 @@ PROGRAMAS_MAESTRIA (1) ──< (N) CONVOCATORIAS                  ├── (1:N
 
 ---
 
-## 6. Instrucciones de Ejecución
+## 5. Instrucciones de Ejecución
 
 1. Abrir **SQL Server Management Studio (SSMS)** o **Azure Data Studio** conectado a su instancia de SQL Server (2016 o superior recomendado por el soporte de `ISJSON`).
 2. Crear la base de datos destino y seleccionarla:
