@@ -65,7 +65,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
   const [searchOpen, setSearchOpen] = useState(false);
   // The API uses administrator > teacher > student when a user has multiple roles.
   const role = available[0];
-  const menu = (links[role] ?? []).filter(([id]) => id !== "canales" || channelsEnabled);
+  const menu = (links[role] ?? []).filter(([id]) => id !== "canales" || role === "estudiante" || channelsEnabled);
   const allowedPage = menu.some(([id]) => id === page) || page === "perfil" ? page : "inicio";
   const title = t(menu.find(([id]) => id === allowedPage)?.[1] ?? "Mi perfil");
   const initials = profile.name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
@@ -147,7 +147,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
             roles={available.map((key) => t(titles[key]))} onProfileChange={onProfileChange}
             onSessionExpired={onSessionExpired} /> :
           allowedPage === "programas" ? <div className="connected-board-pad"><ConnectedPrograms onSessionExpired={onSessionExpired} /></div> :
-          allowedPage === "canales" ? <div className="connected-board-pad"><WhatsAppPilot staff={canManage} /></div> :
+          allowedPage === "canales" ? <div className="connected-board-pad"><WhatsAppPilot staff={canManage} onSessionExpired={onSessionExpired} /></div> :
           <div className="connected-board-pad"><AcademicWorkspace key={role}
             profile={{ ...profile, roles: [role] }} activePage={allowedPage}
             onSessionExpired={onSessionExpired} /></div>}

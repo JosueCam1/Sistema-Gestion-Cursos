@@ -2,7 +2,7 @@ import { usePortalToast } from "../components/ui/PortalToasts.jsx";
 import { PortalLoading } from "../components/ui/PortalLoading.jsx";
 import { PortalFilePicker, materialTypes } from "../components/ui/PortalFilePicker.jsx";
 import { usePortalLanguage } from "../services/portalLanguage.jsx";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../services/apiClient.js";
 
 const assessmentKinds = ["tarea", "actividad", "cuestionario", "examen", "evaluacion"];
@@ -13,6 +13,11 @@ const categories = {
 const zones = { timeZone: "America/Guayaquil" };
 const dateLabel = (locale) => new Intl.DateTimeFormat(locale === "en" ? "en-US" : "es-EC", { ...zones, dateStyle: "medium", timeStyle: "short" });
 const dayKey = new Intl.DateTimeFormat("sv-SE", zones);
+const groupBy = (rows, keyFor) => rows.reduce((groups, row) => {
+  const key = keyFor(row);
+  (groups[key] ??= []).push(row);
+  return groups;
+}, Object.create(null));
 const epoch = (value) => new Date(value * 1000);
 const today = () => dayKey.format(new Date());
 const toLocalInput = (value) => value ? new Date((value - 5 * 3600) * 1000).toISOString().slice(0, 16) : "";
@@ -93,6 +98,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
   const [cover, setCover] = useState({});
   const [inbox, setInbox] = useState([]);
   const [detail, setDetail] = useState(null);
+  const detailRequest = useRef(null);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -150,6 +156,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
   useEffect(() => {
     setDetail(null);
     setError("");
+    return () => detailRequest.current?.abort();
   }, [activePage]);
 
   async function act(action, success = "Cambios guardados.") {
@@ -168,25 +175,35 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
     }
   }
 
-  async function openItem(item) {
+  function closeDetail() {
+    detailRequest.current?.abort();
     setDetail(null);
+  }
+
+  async function openItem(item) {
+    closeDetail();
+    const controller = new AbortController();
+    detailRequest.current = controller;
+    const read = (path) => request(path, "GET", undefined, controller.signal);
     setError("");
     try {
       const [comments, grades, attendance, submissions] = await Promise.all([
-        item.kind === "tema" ? request(`/items/${item.id}/comments`) : [],
-        request(`/items/${item.id}/grades`),
-        staff && item.kind === "clase" ? request(`/items/${item.id}/attendance`) : [],
-        assessmentKinds.includes(item.kind) ? request(`/items/${item.id}/submissions`) : [],
+        item.kind === "tema" ? read(`/items/${item.id}/comments`) : [],
+        read(`/items/${item.id}/grades`),
+        staff && item.kind === "clase" ? read(`/items/${item.id}/attendance`) : [],
+        assessmentKinds.includes(item.kind) ? read(`/items/${item.id}/submissions`) : [],
       ]);
-      setDetail({ id: item.id, comments, grades, attendance, submissions });
+      if (!controller.signal.aborted) setDetail({ id: item.id, comments, grades, attendance, submissions });
     } catch (failure) {
-      setError(failure.message);
+      if (controller.signal.aborted) return;
+      if (failure.status === 401) onSessionExpired();
+      else setError(failure.message);
     }
   }
 
   function changePage(next) {
     setPage(next);
-    setDetail(null);
+    closeDetail();
     setError("");
   }
 
@@ -194,7 +211,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
     setSectionId(value);
     setMembers([]);
     setCover({});
-    setDetail(null);
+    closeDetail();
   }
 
   const section = sections.find((entry) => String(entry.id) === sectionId);
@@ -220,8 +237,8 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
     (!teacherFilter || sections.some((course) =>
       course.id === item.section_id && course.teacher_ids.includes(Number(teacherFilter)))))
     .sort((left, right) => left.starts_at - right.starts_at);
-  const groupedCalendar = Object.groupBy(calendar, (item) => dayKey.format(epoch(item.starts_at)));
-  const groupedNotices = Object.groupBy(inbox.filter((notice) => {
+  const groupedCalendar = groupBy(calendar, (item) => dayKey.format(epoch(item.starts_at)));
+  const groupedNotices = groupBy(inbox.filter((notice) => {
     const day = dayKey.format(epoch(notice.created_at));
     return (!from || (day >= from && day <= dateEnd)) && (!source || notice.source === source);
   }), (notice) => dayKey.format(epoch(notice.created_at)));
@@ -374,7 +391,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage }) {
         </>}
 
         {selectedItem && <section className="card academic-detail" key={selectedItem.id}>
-          <button type="button" className="button button-light" onClick={() => setDetail(null)}>{t("Cerrar detalle")}</button>
+          <button type="button" className="button button-light" onClick={closeDetail}>{t("Cerrar detalle")}</button>
           <h3>{selectedItem.title}</h3>
           <p className="whatsapp-pilot-reply">{selectedItem.body}</p>
           {selectedItem.has_file && <a href={`/api/v1/academic/items/${selectedItem.id}/file`}>{t("Descargar material")}</a>}

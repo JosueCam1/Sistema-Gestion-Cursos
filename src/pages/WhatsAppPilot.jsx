@@ -43,12 +43,14 @@ function Notices({ notices, onDelivery }) {
   );
 }
 
-export function WhatsAppPilot({ staff }) {
+export function WhatsAppPilot({ staff, onSessionExpired }) {
   const { locale, t } = usePortalLanguage();
   const [mode, setMode] = useState(null);
   const [sections, setSections] = useState([]);
   const [notices, setNotices] = useState([]);
-  const [consent, setConsent] = useState(null);
+  const [account, setAccount] = useState(null);
+  const [link, setLink] = useState(null);
+  const [disabled, setDisabled] = useState(false);
   const [reply, setReply] = useState("");
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
@@ -60,19 +62,27 @@ export function WhatsAppPilot({ staff }) {
       request("/mode"),
       request(staff ? "/sections" : "/me/groups"),
       request(staff ? "/notices" : "/me/notices"),
-      staff ? null : request("/me/consent").catch((error) => {
-        if (error.status !== 404) throw error;
-        return null;
-      }),
+      staff ? null : request("/me/link"),
     ]).then(([configuration, groupRows, noticeRows, preference]) => {
       if (!current) return;
       setMode(configuration);
       setSections(groupRows);
       setNotices(noticeRows);
-      setConsent(preference?.enabled ?? null);
-    }).catch((error) => { if (current) setError(error.message); });
+      setAccount(preference);
+    }).catch((failure) => {
+      if (!current) return;
+      if (failure.status === 401) onSessionExpired();
+      else if (failure.status === 404) setDisabled(true);
+      else setError(failure.message);
+    });
     return () => { current = false; };
-  }, [staff]);
+  }, [staff, onSessionExpired]);
+
+  useEffect(() => {
+    if (!link) return;
+    const timer = setTimeout(() => setLink(null), Math.max(0, link.expires_at * 1000 - Date.now()));
+    return () => clearTimeout(timer);
+  }, [link]);
 
   async function act(action) {
     setError("");
@@ -81,7 +91,8 @@ export function WhatsAppPilot({ staff }) {
     try {
       await action();
     } catch (error) {
-      setError(error.message);
+      if (error.status === 401) onSessionExpired();
+      else setError(error.message);
     } finally {
       setBusy(false);
     }
@@ -101,9 +112,31 @@ export function WhatsAppPilot({ staff }) {
     });
   }
 
+  async function refreshLink() {
+    const state = await request("/me/link");
+    setAccount(state);
+    // Check the newly verified number, not a previously linked account.
+    if (link && state.linked && state.last_link_id === link.request_id) {
+      setLink(null);
+      setFeedback("Número vinculado.");
+    }
+  }
+
+  function bind(event) {
+    event.preventDefault();
+    const number = String(new FormData(event.currentTarget).get("number")).trim();
+    act(async () => {
+      const result = await request("/me/link", "POST", { number });
+      setLink(result);
+    });
+  }
+
+  if (disabled) return <section className="card"><h3>{t("Asistente académico")}</h3>
+    <p>{t("WhatsApp no está habilitado en este entorno.")}</p></section>;
+
   return (
     <section className="whatsapp-pilot" aria-labelledby="whatsapp-pilot-heading">
-      <h2 id="whatsapp-pilot-heading">{t("WhatsApp · piloto local")}</h2>
+      <h2 id="whatsapp-pilot-heading">{t("NORA · Asistente académico")}</h2>
       {mode?.mode === "simulation" && <p>{t("Los mensajes y estados de entrega se simulan en esta base de pruebas.")}</p>}
       {mode?.mode === "cloud" && <p>Ventana de Cloud API hasta {new Date(mode.expires_at).toLocaleString(locale === "en" ? "en-US" : "es-EC")}. El chat de esta pantalla es una vista de prueba.</p>}
       {error && <p role="alert">{error}</p>}
@@ -117,36 +150,58 @@ export function WhatsAppPilot({ staff }) {
           })}>{t("Ejecutar recordatorios")}</button>
         ) : (
           <>
-            {consent !== null && (
-              <label>
-                <input type="checkbox" checked={consent} onChange={(event) => {
-                  const enabled = event.target.checked;
-                  setConsent(enabled);
-                  act(async () => {
-                    try {
-                      await request("/me/consent", "PUT", { enabled });
+            <section className="card" aria-label={t("Número de WhatsApp")}>
+              <h3>{t("Número de WhatsApp")}</h3>
+              {account?.linked
+                ? <p>{t("Número vinculado terminado en")} <strong>{account.last_digits}</strong>.</p>
+                : <p>{t("No tienes un número vinculado.")}</p>}
+              {mode?.link_available && <form className="academic-form" onSubmit={bind}>
+                <label className="field"><span>{t("Tu número con código de país")}</span>
+                  <input name="number" type="tel" autoComplete="tel" placeholder="+593991234567"
+                    pattern="\+[1-9][0-9]{7,14}" maxLength={16} required />
+                </label>
+                <button type="submit" className="button button-primary">{t(account?.linked ? "Vincular otro número" : "Vincular WhatsApp")}</button>
+              </form>}
+              {link && <div className="whatsapp-pilot-actions">
+                <p>{t("Abre WhatsApp desde tu número y envía el mensaje preparado. El enlace vence en 10 minutos.")}</p>
+                <a className="button button-primary" href={link.url} target="_blank" rel="noreferrer">{t("Abrir WhatsApp")}</a>
+                <button type="button" className="button button-light" onClick={() => act(refreshLink)}>{t("Comprobar vínculo")}</button>
+              </div>}
+              {!mode?.link_available && <p>{t("La vinculación de números reales no está disponible en este entorno.")}</p>}
+              {account?.linked && <>
+                <label>
+                  <input type="checkbox" checked={account.enabled} onChange={(event) => {
+                    const enabled = event.target.checked;
+                    act(async () => {
+                      const result = await request("/me/consent", "PUT", { enabled });
+                      setAccount((previous) => ({ ...previous, enabled: result.enabled }));
                       setFeedback("Preferencia guardada.");
-                    } catch (error) {
-                      setConsent(!enabled);
-                      throw error;
-                    }
+                    });
+                  }} /> {t("Recibir avisos por WhatsApp")}
+                </label>
+                <div><button type="button" className="button button-light" onClick={() => {
+                  if (!window.confirm(t("¿Desvincular el número y detener sus avisos?"))) return;
+                  act(async () => {
+                    await request("/me/link", "DELETE");
+                    setLink(null);
+                    setAccount(await request("/me/link"));
+                    setFeedback("Número desvinculado.");
                   });
-                }} /> {t("Recibir avisos por WhatsApp")}
-              </label>
-            )}
-            {consent === null ? <p>{t("Tu cuenta aún no tiene un número de prueba vinculado.")}</p> : (
-              <section aria-label={t("Asistente académico")}>
-                <h3>{t("Asistente académico")}</h3>
-                <div className="whatsapp-pilot-actions">
-                  {Object.entries({ pendientes: "Pendientes", plazos: "Plazos", tutor: "Tutor", ayuda: "Ayuda" }).map(([option, label]) => (
-                    <button key={option} type="button" className="button button-light" onClick={() => act(async () => {
-                      setReply((await request("/me/assistant", "POST", { option })).reply);
-                    })}>{t(label)}</button>
-                  ))}
-                </div>
-                {reply && <p className="whatsapp-pilot-reply" role="status">{reply}</p>}
-              </section>
-            )}
+                }}>{t("Desvincular WhatsApp")}</button></div>
+              </>}
+            </section>
+            <section className="card" aria-label={t("Asistente académico")}>
+              <h3>{t("Asistente académico")}</h3>
+              <p>{t("Consulta aquí tus datos del portal, incluso sin vincular WhatsApp.")}</p>
+              <div className="whatsapp-pilot-actions">
+                {Object.entries({ pendientes: "Pendientes", plazos: "Plazos", tutor: "Tutor", avisos: "Avisos", ayuda: "Ayuda" }).map(([option, label]) => (
+                  <button key={option} type="button" className="button button-light" onClick={() => act(async () => {
+                    setReply((await request("/me/assistant", "POST", { option })).reply);
+                  })}>{t(label)}</button>
+                ))}
+              </div>
+              {reply && <p className="whatsapp-pilot-reply" role="status">{reply}</p>}
+            </section>
           </>
         )}
         <section className="card" aria-label={t("Grupos por materia")}>
