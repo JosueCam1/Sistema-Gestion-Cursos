@@ -3,6 +3,7 @@ import { PortalLoading } from "../components/ui/PortalLoading.jsx";
 import { PortalFilePicker, materialTypes } from "../components/ui/PortalFilePicker.jsx";
 import { usePortalLanguage } from "../services/portalLanguage.jsx";
 import { useEffect, useRef, useState } from "react";
+import { BookOpen, CalendarDays, ChevronRight, ClipboardList, GraduationCap, Layers } from "lucide-react";
 import { NoraShortcut } from "../components/ui/NoraShortcut.jsx";
 import { apiBaseUrl, apiRequest } from "../services/apiClient.js";
 
@@ -23,7 +24,13 @@ const weekStart = value => {
   return shiftDay(value, -((weekday + 6) % 7));
 };
 const noticeOrigins = { estudiante: "Comentarios de estudiantes", administrador: "Avisos de administración", profesor: "Avisos de profesores" };
-const dedicatedCoursePages = ["cursos", "personas", "envio"];
+const dedicatedCoursePages = ["personas", "envio"];
+const coursePanels = [
+  ["modulos", "Módulos", Layers], ["tareas", "Tareas", ClipboardList],
+  ["calendario", "Calendario", CalendarDays], ["calificaciones", "Calificaciones", GraduationCap],
+];
+const chooseSection = (rows, id, page) => rows.find(row => String(row.id) === id) ??
+  (page === "cursos" || (dedicatedCoursePages.includes(page) && rows.length === 1) ? rows[0] : null);
 const courseLabel = row => row ? [row.subject, row.section, row.term].filter(Boolean).join(" · ") : "";
 const groupBy = (rows, keyFor) => rows.reduce((groups, row) => {
   const key = keyFor(row);
@@ -104,7 +111,7 @@ function ItemEditor({ item, topics, onSave, initialKind = "", onlyKinds, calenda
   </Form>;
 }
 
-export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraChat, onOpenNora }) {
+export function AcademicWorkspace({ profile, onSessionExpired, activePage, courseEntry, noraChat, onOpenNora }) {
   const { locale, t } = usePortalLanguage();
   const toast = usePortalToast();
   const admin = profile.roles.includes("administrador");
@@ -113,7 +120,11 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraC
   const legacyTutoring = !profile.native_admissions;
   const [localPage, setPage] = useState("cursos");
   const page = activePage ?? localPage;
-  const [sectionId, setSectionId] = useState("");
+  const [sectionId, setSectionId] = useState(courseEntry ? String(courseEntry.section_id) : "");
+  const [coursePanel, setCoursePanel] = useState(courseEntry?.panel ?? (courseEntry?.kind === "clase" ? "calendario" : courseEntry ? "tareas" : "modulos"));
+  const entryHandled = useRef(false);
+  const [gradeSummary, setGradeSummary] = useState(null);
+  const [gradeError, setGradeError] = useState("");
   const [sections, setSections] = useState([]);
   const [items, setItems] = useState([]);
   const [members, setMembers] = useState([]);
@@ -142,6 +153,16 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraC
   const [period, setPeriod] = useState("día");
   const [source, setSource] = useState("");
   const [loadingContent, setLoadingContent] = useState(true);
+  const [emailChannel, setEmailChannel] = useState(null);
+
+  useEffect(() => {
+    if (page !== "envio" || !staff) return;
+    const controller = new AbortController();
+    request("/notification-channels", "GET", undefined, controller.signal)
+      .then(({ email }) => { if (!controller.signal.aborted) setEmailChannel(email); })
+      .catch(() => { if (!controller.signal.aborted) setEmailChannel(null); });
+    return () => controller.abort();
+  }, [page, staff]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -155,8 +176,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraC
           admin && ["cuentas", "personas", "calendario"].includes(page) ? read("/users") : [],
           staff && legacyTutoring && page === "personas" ? read("/mil22/tutoring") : [],
         ]);
-        const chosenSection = courses.find(row => String(row.id) === sectionId) ??
-          (dedicatedCoursePages.includes(page) && courses.length === 1 ? courses[0] : null);
+        const chosenSection = chooseSection(courses, sectionId, page);
         const [roster, image] = await Promise.all([
           staff && chosenSection && ["personas", "envio"].includes(page) ? read(`/sections/${chosenSection.id}/members`) : [],
           staff && chosenSection && page === "cursos" ? read(`/sections/${chosenSection.id}/cover`) : {},
@@ -231,7 +251,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraC
 
   async function openItem(item, trigger = null) {
     closeDetail();
-    if (trigger) {
+    if (trigger || courseEntry?.id === item.id) {
       detailTrigger.current = trigger;
       focusDetail.current = true;
     }
@@ -267,16 +287,45 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraC
 
   function chooseCourse(value) {
     setSectionId(value);
+    setCoursePanel("modulos");
     setMembers([]);
     setCover({});
     closeDetail();
   }
 
-  const section = sections.find((entry) => String(entry.id) === sectionId) ??
-    (dedicatedCoursePages.includes(page) && sections.length === 1 ? sections[0] : null);
+  const section = chooseSection(sections, sectionId, page);
+  const selectedSectionId = section?.id;
+  useEffect(() => {
+    if (!courseEntry?.id || entryHandled.current || loadingContent || page !== "cursos") return;
+    entryHandled.current = true;
+    const item = items.find(row => row.id === courseEntry.id && row.section_id === courseEntry.section_id);
+    if (item) openItem(item);
+  }, [courseEntry, loadingContent, items, page]);
+
+  useEffect(() => {
+    if (page !== "cursos" || coursePanel !== "calificaciones" || !selectedSectionId ||
+        loadingContent) return;
+    const controller = new AbortController();
+    setGradeSummary(null);
+    setGradeError("");
+    request(`/sections/${selectedSectionId}/grade-summary`, "GET", undefined, controller.signal)
+      .then((rows) => { if (!controller.signal.aborted) setGradeSummary({
+        section: selectedSectionId, rows: new Map(rows.map(row => [row.item_id, row])),
+      }); })
+      .catch((failure) => {
+        if (controller.signal.aborted) return;
+        if (failure.status === 401) onSessionExpired();
+        else setGradeError(failure.message);
+      });
+    return () => controller.abort();
+  }, [page, coursePanel, selectedSectionId, onSessionExpired, loadingContent]);
   const selectionPath = section ? `/sections/${section.id}` : "";
   const courseItems = items.filter((item) => item.section_id === section?.id);
   const topics = courseItems.filter((item) => item.kind === "tema");
+  const courseTasks = courseItems.filter(item => assessmentKinds.includes(item.kind))
+    .sort((a, b) => (a.starts_at ?? Infinity) - (b.starts_at ?? Infinity) || a.id - b.id);
+  const courseCalendar = groupBy(courseItems.filter(item => item.starts_at != null)
+    .sort((a, b) => a.starts_at - b.starts_at), item => dayKey.format(epoch(item.starts_at)));
   const selectedItem = items.find(item => item.id === detail?.id);
   const canEditItem = selectedItem && (admin || (teacher && selectedItem.author_id === profile.id));
   const normalized = (value) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -326,218 +375,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraC
     return period === "semana" ? weekStart(day) : day;
   });
 
-  return <div className={activePage ? "academic-workspace academic-embedded" : "academic-workspace"}>
-    {!activePage && <nav className="academic-sidebar" aria-label={t("Panel académico")}>
-      {menus.map(([key, label]) => <button key={key} type="button" className="button button-light"
-        aria-current={page === key ? "page" : undefined} onClick={() => changePage(key)}>{t(label)}</button>)}
-    </nav>}
-    <section className="academic-content">
-      {!activePage && <h2>{t(menus.find(([key]) => key === page)?.[1])}</h2>}
-      {error && <p role="alert">{error}</p>}
-      {loadingContent && <PortalLoading />}
-      <fieldset disabled={busy || loadingContent} aria-busy={loadingContent} hidden={loadingContent} className="academic-fields">
-        {dedicatedCoursePages.includes(page) && <label className="field"><span>{t("Curso y paralelo")}</span>
-          <select value={section?.id ?? ""} onChange={event => chooseCourse(event.target.value)} disabled={!courseOptions.length}>
-            <option value="" disabled={courseOptions.length === 1}>{t("Selecciona un curso")}</option>
-            {courseOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select>
-        </label>}
-
-        {["cursos", "personas", "envio"].includes(page) && !section &&
-          <p className="portal-empty">{t(sections.length ? "Selecciona un paralelo para continuar." : "No hay paralelos disponibles.")}</p>}
-
-        {page === "personas" && legacyTutoring && tutoring.length > 0 && <section className="card academic-detail">
-          <h3>{t("Seguimiento de admisiones")}</h3>
-          <ul className="connected-program-list">{tutoring.map((row, index) => <li key={index}>
-            <strong>{row.student}</strong><span>{row.course} · {t("Avance")}: {row.progress}% · {t("Riesgo")}: {row.risk}
-              {row.open_alerts != null && ` · ${t("Alertas abiertas")}: ${row.open_alerts}`}</span>
-            {row.latest_contact && <small>{t("Último contacto")}: {row.latest_contact}</small>}
-          </li>)}</ul>
-        </section>}
-
-        {page === "cursos" && <>
-          {admin && <details><summary>{t("Crear curso y paralelo")}</summary>
-            <Form label="Crear curso" onSave={(data) => act(async () => {
-              const created = await request("/sections", "POST", data);
-              chooseCourse(String(created.id));
-            })}>
-              <Text name="subject" label="Materia" maxLength={100} /><Text name="section" label="Paralelo" maxLength={40} />
-              <Text name="term" label="Período" maxLength={40} />
-            </Form>
-          </details>}
-          {section && <>
-            <h3>{section.subject}</h3>
-            {section.source_course && <><p>{t("Convocatoria")}: {section.source_course.call} · {section.source_course.code}</p>
-              {section.source_course.requirements.length > 0 && <details><summary>{t("Requisitos de la convocatoria")}</summary>
-                <ul>{section.source_course.requirements.map((row, index) => <li key={index}>{row.description}
-                  {row.required && ` · ${t("Obligatorio")}`}</li>)}</ul>
-              </details>}
-            </>}
-            {section.cover && <img className="academic-cover" src={section.cover} alt="" referrerPolicy="no-referrer" />}
-            {admin && <details><summary>{t("Editar curso")}</summary>
-              <Form key={section.id} onSave={(data) => act(() => request(selectionPath, "PUT", data))}>
-                <Text name="subject" label="Materia" value={section.subject} maxLength={100} />
-                <Text name="section" label="Paralelo" value={section.section} maxLength={40} />
-                <Text name="term" label="Período" value={section.term} maxLength={40} />
-              </Form>
-            </details>}
-            {staff && <details><summary>{t("Portada del curso")}</summary>
-              <Form key={section.id} label="Proponer portada" onSave={(data) => act(() => request(selectionPath + "/cover", "PUT", data))}>
-                <Text name="url" type="url" label="URL HTTPS de la imagen" maxLength={500} />
-              </Form>
-              {cover.proposed_url && <p>{t("Portada pendiente:")} <a href={cover.proposed_url} rel="noreferrer" target="_blank">{t("Ver propuesta")}</a>
-                {admin && <button type="button" onClick={() => act(() => request(selectionPath + "/cover/approve", "POST"))}>{t("Aprobar portada")}</button>}
-              </p>}
-            </details>}
-            <section className="academic-topic-index" aria-label={t("Índice de temas")}>
-              <h4>{t("Índice de temas")}</h4>
-              {!topics.length && <p className="portal-empty">{t("Sin temas disponibles.")}</p>}
-              {topics.length > 0 && <ol>
-                {topics.map((topic, index) => {
-                  const children = courseItems.filter(item => item.parent_id === topic.id);
-                  return <li key={topic.id} className="academic-topic-entry">
-                    <div className="academic-topic-heading"><span className="academic-topic-number" aria-hidden="true">{index + 1}</span>{itemButton(topic)}</div>
-                    {children.length > 0 && <ul>{children.map(item => <li key={item.id}>{itemButton(item)}</li>)}</ul>}
-                  </li>;
-                })}
-              </ol>}
-            </section>
-            {courseItems.some(item => item.kind !== "tema" && !item.parent_id) && <section className="academic-topic-index">
-              <h4>{t("Otros contenidos del curso")}</h4>
-              <ul>{courseItems.filter(item => item.kind !== "tema" && !item.parent_id).map(item =>
-                <li key={item.id}>{itemButton(item)}</li>)}</ul>
-            </section>}
-            {staff && <details className="academic-subpanel"><summary>{t("Crear contenido del curso")}</summary>
-              <ItemEditor key={section.id} topics={topics} onSave={data => act(() => request(selectionPath + "/items", "POST", data))} />
-            </details>}
-          </>}
-        </>}
-
-        {page === "calendario" && <>
-          <p className="academic-muted">{t("Las fechas y horas se muestran en hora de Ecuador continental.")}</p>
-          <div className="academic-filters academic-filter-grid">
-            <FilterSelect label="Curso y paralelo" value={scheduleCourse} onChange={value => changeActivityFilter(setScheduleCourse, value)} options={courseOptions} all="Todos los cursos" />
-            <FilterSelect label="Filtrar por categoría" value={category} onChange={value => changeActivityFilter(setCategory, value)} options={Object.entries(categories)} all="Todas las categorías" />
-            {admin && <FilterSelect label="Filtrar por docente" value={teacherFilter} onChange={value => changeActivityFilter(setTeacherFilter, value)}
-              options={accounts.filter(account => account.roles.includes("profesor")).map(account => [account.id, account.name])} all="Todos los docentes" />}
-            <label className="field"><span>{t("Desde")}</span><input type="date" value={calendarFrom}
-              max={calendarTo || undefined} onChange={event => changeActivityFilter(setCalendarFrom, event.target.value)} /></label>
-            <label className="field"><span>{t("Hasta")}</span><input type="date" value={calendarTo}
-              min={calendarFrom || undefined} onChange={event => changeActivityFilter(setCalendarTo, event.target.value)} /></label>
-          </div>
-          {staff && <ScheduledEditor key={"schedule-" + scheduleCourse} courses={courseOptions}
-            suggestedId={scheduleCourse} items={items} onlyKinds={["clase", ...assessmentKinds]}
-            label="Programar clase o actividad" calendarEntry onSave={(id, data) => act(() => request(`/sections/${id}/items`, "POST", data))} />}
-          {calendar.length === 0 && <p className="portal-empty">{t("Sin actividades programadas para estos filtros.")}</p>}
-          {Object.entries(groupedCalendar).map(([key, entries]) => <section className="academic-subpanel" key={key}>
-            <h3>{dayLabel(locale, key)}</h3>
-            <ul className="academic-assignment-list">{entries.map(item => <li key={item.id}>{itemButton(item)}
-              <small>{courseLabel(courseById.get(item.section_id))}</small></li>)}</ul>
-          </section>)}
-        </>}
-
-        {page === "tareas" && <>
-          <div className="academic-filters academic-filter-grid">
-            <FilterSelect label="Curso y paralelo" value={assignmentCourse} onChange={value => changeActivityFilter(setAssignmentCourse, value)} options={courseOptions} all="Todos los cursos" />
-            <FilterSelect label="Tipo de asignación" value={assignmentKind} onChange={value => changeActivityFilter(setAssignmentKind, value)}
-              options={assessmentKinds.map(key => [key, categories[key]])} all="Todos los tipos" />
-          </div>
-          {staff && <ScheduledEditor key={"assignment-" + assignmentCourse} courses={courseOptions}
-            suggestedId={assignmentCourse} items={items} onlyKinds={assessmentKinds}
-            label="Crear asignación o examen" onSave={(id, data) => act(() => request(`/sections/${id}/items`, "POST", data))} />}
-          {assignments.length ? <ul className="academic-assignment-list">
-            {assignments.map(item => <li key={item.id}>
-              {itemButton(item)}
-              <small>{courseLabel(courseById.get(item.section_id))}</small>
-            </li>)}</ul> : <p className="portal-empty">{t("No hay asignaciones para mostrar.")}</p>}
-        </>}
-
-        {page === "avisos" && <>
-          <div className="academic-filters academic-filter-grid">
-            <label className="field"><span>{t("Agrupar avisos")}</span><select value={period}
-              onChange={event => setPeriod(event.target.value)}><option value="día">{t("Por día")}</option><option value="semana">{t("Por semana")}</option></select></label>
-            <label className="field"><span>{t(period === "semana" ? "Fecha dentro de la semana" : "Fecha del aviso")}</span>
-              <input type="date" value={from} onChange={event => setFrom(event.target.value)} max={today()} /></label>
-            {staff && <FilterSelect label="Origen" value={source} onChange={setSource} options={Object.entries(noticeOrigins)} all="Todos los orígenes" />}
-          </div>
-          {!Object.keys(groupedNotices).length && <p className="portal-empty">{t("Sin avisos en este período.")}</p>}
-          {Object.entries(groupedNotices).map(([day, rows]) => <section key={day} className="academic-subpanel academic-notice-group">
-            <h3>{period === "semana" ? `${t("Semana del")} ${dayLabel(locale, day)} — ${dayLabel(locale, shiftDay(day, 6))}` : dayLabel(locale, day)}</h3>
-            {Object.entries(groupBy(rows, row => dayKey.format(epoch(row.created_at)))).map(([noticeDay, dayRows]) =>
-              <div className="academic-notice-day" key={noticeDay}>
-                {period === "semana" && <h4>{dayLabel(locale, noticeDay)}</h4>}
-                {staff ? Object.entries(groupBy(dayRows, row => row.source)).map(([origin, originRows]) =>
-                  <div key={origin} className="academic-notice-source">
-                    {period === "semana" ? <h5>{t(noticeOrigins[origin] ?? origin)}</h5> : <h4>{t(noticeOrigins[origin] ?? origin)}</h4>}
-                    {originRows.map(row => <NoticeRow key={row.id} row={row} />)}
-                  </div>) : dayRows.map(row => <NoticeRow key={row.id} row={row} />)}
-              </div>)}
-          </section>)}
-        </>}
-
-        {page === "envio" && section && <>
-          <p className="academic-muted">{t("Solo se enviarán avisos a las cuentas activas de este paralelo.")}</p>
-          <CourseNotice key={section.id} members={members} admin={admin} onSend={data =>
-            act(() => request(selectionPath + "/notices", "POST", data), "Aviso publicado.")} />
-        </>}
-
-        {page === "personas" && section && <>
-          <h3>{t("Integrantes del paralelo")}</h3>
-          {!members.length && <p className="portal-empty">{t("No hay integrantes asignados a este paralelo.")}</p>}
-          <ul className="academic-assignment-list">{members.map((member) => <li key={member.id}><strong>{member.name}</strong> · {t(member.role)}
-            {!member.active && <small>{t("Cuenta suspendida")}</small>}
-            {admin && !(section.source_course && member.role === "estudiante") && <button type="button" onClick={() => act(() =>
-              request(selectionPath + `/members/${member.id}?enabled=false`, "PUT"))}>{t("Retirar del curso")}</button>}
-          </li>)}</ul>
-          {admin && <Form label="Asignar cuenta al curso" onSave={(data) => act(() =>
-            request(selectionPath + `/members/${data.user_id}`, "PUT"))}>
-            <Select name="user_id" label="Cuenta" options={accounts
-              .filter((account) => account.active && !account.roles.includes("administrador") &&
-                (!section.source_course || account.roles.includes("profesor")))
-              .map((account) => [account.id, `${account.name} · ${account.roles.map(t).join(", ")}`])} />
-          </Form>}
-          <h3>{t("Asistencia por clase")}</h3>
-          {!courseItems.some(item => item.kind === "clase") && <p className="portal-empty">{t("No hay clases para registrar asistencia.")}</p>}
-          <ul className="academic-assignment-list">{courseItems.filter(item => item.kind === "clase").map(item =>
-            <li key={item.id}>{itemButton(item)}</li>)}</ul>
-        </>}
-
-        {page === "cuentas" && admin && <>
-          <details><summary>{t("Crear cuenta")}</summary><AccountForm onSave={(data) => act(() => request("/users", "POST", data))} /></details>
-          <label className="field"><span>{t("Buscar usuarios por nombre o correo")}</span>
-            <input type="search" value={accountSearch} onChange={(event) => setAccountSearch(event.target.value)} /></label>
-          {!accountRows.length && <p className="portal-empty">{t("No hay usuarios que coincidan.")}</p>}
-          {accountRows.map((account) => <details key={account.id} className="academic-account-row">
-            <summary><strong>{account.name}</strong> · <span>{account.roles.map(t).join(", ")}</span>
-              {" "}<span className="portal-status" data-muted={!account.active}>{account.active ? t("Activa") : t("Suspendida")}</span>
-              <small>{account.email}</small>
-            </summary>
-            {account.source_managed
-              ? <p>{t("La identidad se administra en admisiones.")}</p>
-              : <AccountForm key={JSON.stringify(account)} account={account}
-                  onSave={(data) => act(() => request(`/users/${account.id}`, "PUT", data))} />}
-            {account.source_managed && account.academic_enabled != null &&
-              account.roles.includes("estudiante") &&
-              <div className="academic-actions">
-                <span>{t(account.academic_enabled ? "Acceso académico habilitado" : "Sin acceso al aula académica")}</span>
-                <button type="button" className="button button-light" onClick={() => act(() =>
-                  request(`/access/${account.id}`, "PUT", {enabled: !account.academic_enabled}))}>
-                  {t(account.academic_enabled ? "Retirar acceso académico" :
-                    "Habilitar como estudiante")}
-                </button>
-              </div>}
-            <Form label="Restablecer contraseña" onSave={(data) => act(() =>
-              request(`/users/${account.id}/password`, "PUT", data))}>
-              <Text name="password" label="Contraseña nueva (mínimo 12 caracteres)" type="password" maxLength={256} />
-            </Form>
-            {account.id !== profile.id && !account.source_managed && <button className="button button-light" type="button" onClick={() => {
-              if (window.confirm(`¿Eliminar el acceso y los datos de contacto de ${account.name}?`)) {
-                act(() => request(`/users/${account.id}`, "DELETE"));
-              }
-            }}>{t("Eliminar cuenta")}</button>}
-          </details>)}
-        </>}
-
+  const activityDetail = <>
         {detailLoading && <p role="status" className="academic-muted">{t("Cargando detalle de la actividad…")}</p>}
         {selectedItem && <section className="card academic-detail" key={selectedItem.id} aria-label={selectedItem.title}>
           <header className="academic-detail-header">
@@ -636,6 +474,280 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, noraC
               })} />}
           </>}
         </section>}
+  </>;
+
+  return <div className={activePage ? "academic-workspace academic-embedded" : "academic-workspace"}>
+    {!activePage && <nav className="academic-sidebar" aria-label={t("Panel académico")}>
+      {menus.map(([key, label]) => <button key={key} type="button" className="button button-light"
+        aria-current={page === key ? "page" : undefined} onClick={() => changePage(key)}>{t(label)}</button>)}
+    </nav>}
+    <section className="academic-content">
+      {!activePage && <h2>{t(menus.find(([key]) => key === page)?.[1])}</h2>}
+      {error && <p role="alert">{error}</p>}
+      {loadingContent && <PortalLoading />}
+      <fieldset disabled={busy || loadingContent} aria-busy={loadingContent} hidden={loadingContent} className="academic-fields">
+        {dedicatedCoursePages.includes(page) && <label className="field"><span>{t("Curso y paralelo")}</span>
+          <select value={section?.id ?? ""} onChange={event => chooseCourse(event.target.value)} disabled={!courseOptions.length}>
+            <option value="" disabled={courseOptions.length === 1}>{t("Selecciona un curso")}</option>
+            {courseOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>}
+
+        {dedicatedCoursePages.includes(page) && !section &&
+          <p className="portal-empty">{t(sections.length ? "Selecciona un paralelo para continuar." : "No hay paralelos disponibles.")}</p>}
+
+        {page === "personas" && legacyTutoring && tutoring.length > 0 && <section className="card academic-detail">
+          <h3>{t("Seguimiento de admisiones")}</h3>
+          <ul className="connected-program-list">{tutoring.map((row, index) => <li key={index}>
+            <strong>{row.student}</strong><span>{row.course} · {t("Avance")}: {row.progress}% · {t("Riesgo")}: {row.risk}
+              {row.open_alerts != null && ` · ${t("Alertas abiertas")}: ${row.open_alerts}`}</span>
+            {row.latest_contact && <small>{t("Último contacto")}: {row.latest_contact}</small>}
+          </li>)}</ul>
+        </section>}
+
+        {page === "cursos" && <div className="course-workspace">
+          <nav className="course-picker" aria-label={t("Lista de cursos")}>
+            <h3>{t("Mis cursos")}</h3>
+            {sections.length ? <ul>{sections.map(row => <li key={row.id}>
+              <button className="course-picker-link" type="button"
+                aria-current={row.id === section?.id ? "true" : undefined}
+                onClick={() => { if (row.id !== section?.id) chooseCourse(String(row.id)); }}>
+                <BookOpen size={16} aria-hidden="true" />
+                <span><strong>{row.subject}</strong><small>{[row.section, row.term].filter(Boolean).join(" · ")}</small></span>
+                <ChevronRight size={15} aria-hidden="true" />
+              </button>
+            </li>)}</ul> : <p className="portal-empty">{t("No hay paralelos disponibles.")}</p>}
+          </nav>
+          <div className="course-main">
+          {admin && <details><summary>{t("Crear curso y paralelo")}</summary>
+            <Form label="Crear curso" onSave={(data) => act(async () => {
+              const created = await request("/sections", "POST", data);
+              chooseCourse(String(created.id));
+            })}>
+              <Text name="subject" label="Materia" maxLength={100} /><Text name="section" label="Paralelo" maxLength={40} />
+              <Text name="term" label="Período" maxLength={40} />
+            </Form>
+          </details>}
+          {section && <>
+            <header className="course-heading">
+              <p>{[section.section, section.term].filter(Boolean).join(" · ")}</p>
+              <h2>{section.subject}</h2>
+            </header>
+            <nav className="course-panels" aria-label={t("Navegación del curso")}>
+              {coursePanels.map(([id, label, Icon]) => <button key={id} type="button"
+                aria-current={coursePanel === id ? "page" : undefined}
+                onClick={() => { if (coursePanel !== id) { closeDetail(); setError(""); setCoursePanel(id); } }}>
+                <Icon size={17} aria-hidden="true" />{t(label)}
+              </button>)}
+            </nav>
+            {coursePanel === "modulos" && <>
+            {section.source_course && <><p>{t("Convocatoria")}: {section.source_course.call} · {section.source_course.code}</p>
+              {section.source_course.requirements.length > 0 && <details><summary>{t("Requisitos de la convocatoria")}</summary>
+                <ul>{section.source_course.requirements.map((row, index) => <li key={index}>{row.description}
+                  {row.required && ` · ${t("Obligatorio")}`}</li>)}</ul>
+              </details>}
+            </>}
+            {section.cover && <img className="academic-cover" src={section.cover} alt="" referrerPolicy="no-referrer" />}
+            {admin && <details><summary>{t("Editar curso")}</summary>
+              <Form key={section.id} onSave={(data) => act(() => request(selectionPath, "PUT", data))}>
+                <Text name="subject" label="Materia" value={section.subject} maxLength={100} />
+                <Text name="section" label="Paralelo" value={section.section} maxLength={40} />
+                <Text name="term" label="Período" value={section.term} maxLength={40} />
+              </Form>
+            </details>}
+            {staff && <details><summary>{t("Portada del curso")}</summary>
+              <Form key={section.id} label="Proponer portada" onSave={(data) => act(() => request(selectionPath + "/cover", "PUT", data))}>
+                <Text name="url" type="url" label="URL HTTPS de la imagen" maxLength={500} />
+              </Form>
+              {cover.proposed_url && <p>{t("Portada pendiente:")} <a href={cover.proposed_url} rel="noreferrer" target="_blank">{t("Ver propuesta")}</a>
+                {admin && <button type="button" onClick={() => act(() => request(selectionPath + "/cover/approve", "POST"))}>{t("Aprobar portada")}</button>}
+              </p>}
+            </details>}
+            <section className="academic-topic-index" aria-label={t("Índice de temas")}>
+              <h3>{t("Módulos y temas")}</h3>
+              {!topics.length && <p className="portal-empty">{t("Sin temas disponibles.")}</p>}
+              {topics.length > 0 && <ol>
+                {topics.map((topic, index) => {
+                  const children = courseItems.filter(item => item.parent_id === topic.id);
+                  return <li key={topic.id} className="academic-topic-entry">
+                    <div className="academic-topic-heading"><span className="academic-topic-number" aria-hidden="true">{index + 1}</span>{itemButton(topic)}</div>
+                    {children.length > 0 && <ul>{children.map(item => <li key={item.id}>{itemButton(item)}</li>)}</ul>}
+                  </li>;
+                })}
+              </ol>}
+            </section>
+            {courseItems.some(item => item.kind !== "tema" && !item.parent_id) && <section className="academic-topic-index">
+              <h4>{t("Otros contenidos del curso")}</h4>
+              <ul>{courseItems.filter(item => item.kind !== "tema" && !item.parent_id).map(item =>
+                <li key={item.id}>{itemButton(item)}</li>)}</ul>
+            </section>}
+            {staff && <details className="academic-subpanel"><summary>{t("Crear contenido del curso")}</summary>
+              <ItemEditor key={section.id} topics={topics} onSave={data => act(() => request(selectionPath + "/items", "POST", data))} />
+            </details>}
+            </>}
+            {coursePanel === "tareas" && <section className="course-section" aria-label={t("Tareas del curso")}>
+              <h3>{t("Tareas del curso")}</h3>
+              {staff && <ScheduledEditor key={section.id} courses={[[section.id, courseLabel(section)]]}
+                suggestedId={String(section.id)} items={courseItems} onlyKinds={assessmentKinds}
+                label="Crear asignación o examen" onSave={(_, data) => act(() => request(selectionPath + "/items", "POST", data))} />}
+              <ul className="academic-assignment-list">{courseTasks.map(item => <li key={item.id}>{itemButton(item)}</li>)}</ul>
+              {!courseTasks.length && <p className="portal-empty">{t("No hay asignaciones para mostrar.")}</p>}
+            </section>}
+            {coursePanel === "calendario" && <section className="course-section" aria-label={t("Calendario del curso")}>
+              <h3>{t("Calendario del curso")}</h3>
+              <p className="academic-muted">{t("Las fechas y horas se muestran en hora de Ecuador continental.")}</p>
+              {staff && <ScheduledEditor key={section.id} courses={[[section.id, courseLabel(section)]]}
+                suggestedId={String(section.id)} items={courseItems} onlyKinds={["clase", ...assessmentKinds]} calendarEntry
+                label="Programar clase o actividad" onSave={(_, data) => act(() => request(selectionPath + "/items", "POST", data))} />}
+              {Object.entries(courseCalendar).map(([key, rows]) => <section className="academic-subpanel" key={key}>
+                <h4>{dayLabel(locale, key)}</h4>
+                <ul className="academic-assignment-list">{rows.map(item => <li key={item.id}>{itemButton(item)}</li>)}</ul>
+              </section>)}
+              {!Object.keys(courseCalendar).length && <p className="portal-empty">{t("No hay actividades programadas en este curso.")}</p>}
+            </section>}
+            {coursePanel === "calificaciones" && <section className="course-section" aria-label={t("Calificaciones del curso")}>
+              <h3>{t("Calificaciones del curso")}</h3>
+              {gradeError ? <p role="alert">{gradeError}</p> : gradeSummary?.section !== section.id ? <PortalLoading /> :
+                <ul className="course-grade-list">{courseTasks.map(item => {
+                  const row = gradeSummary.rows.get(item.id);
+                  const status = staff ? `${t("Calificadas")}: ${row?.graded_count ?? 0}` :
+                    row?.score != null ? `${row.score}/100` : t("Sin calificar");
+                  return <li key={item.id}>{itemButton(item)}<strong>{status}</strong></li>;
+                })}</ul>}
+              {!courseTasks.length && <p className="portal-empty">{t("No hay asignaciones para mostrar.")}</p>}
+            </section>}
+          </>}
+          {page === "cursos" && activityDetail}
+          </div>
+        </div>}
+
+        {page === "calendario" && <>
+          <p className="academic-muted">{t("Las fechas y horas se muestran en hora de Ecuador continental.")}</p>
+          <div className="academic-filters academic-filter-grid">
+            <FilterSelect label="Curso y paralelo" value={scheduleCourse} onChange={value => changeActivityFilter(setScheduleCourse, value)} options={courseOptions} all="Todos los cursos" />
+            <FilterSelect label="Filtrar por categoría" value={category} onChange={value => changeActivityFilter(setCategory, value)} options={Object.entries(categories)} all="Todas las categorías" />
+            {admin && <FilterSelect label="Filtrar por docente" value={teacherFilter} onChange={value => changeActivityFilter(setTeacherFilter, value)}
+              options={accounts.filter(account => account.roles.includes("profesor")).map(account => [account.id, account.name])} all="Todos los docentes" />}
+            <label className="field"><span>{t("Desde")}</span><input type="date" value={calendarFrom}
+              max={calendarTo || undefined} onChange={event => changeActivityFilter(setCalendarFrom, event.target.value)} /></label>
+            <label className="field"><span>{t("Hasta")}</span><input type="date" value={calendarTo}
+              min={calendarFrom || undefined} onChange={event => changeActivityFilter(setCalendarTo, event.target.value)} /></label>
+          </div>
+          {staff && <ScheduledEditor key={"schedule-" + scheduleCourse} courses={courseOptions}
+            suggestedId={scheduleCourse} items={items} onlyKinds={["clase", ...assessmentKinds]}
+            label="Programar clase o actividad" calendarEntry onSave={(id, data) => act(() => request(`/sections/${id}/items`, "POST", data))} />}
+          {calendar.length === 0 && <p className="portal-empty">{t("Sin actividades programadas para estos filtros.")}</p>}
+          {Object.entries(groupedCalendar).map(([key, entries]) => <section className="academic-subpanel" key={key}>
+            <h3>{dayLabel(locale, key)}</h3>
+            <ul className="academic-assignment-list">{entries.map(item => <li key={item.id}>{itemButton(item)}
+              <small>{courseLabel(courseById.get(item.section_id))}</small></li>)}</ul>
+          </section>)}
+        </>}
+
+        {page === "tareas" && <>
+          <div className="academic-filters academic-filter-grid">
+            <FilterSelect label="Curso y paralelo" value={assignmentCourse} onChange={value => changeActivityFilter(setAssignmentCourse, value)} options={courseOptions} all="Todos los cursos" />
+            <FilterSelect label="Tipo de asignación" value={assignmentKind} onChange={value => changeActivityFilter(setAssignmentKind, value)}
+              options={assessmentKinds.map(key => [key, categories[key]])} all="Todos los tipos" />
+          </div>
+          {staff && <ScheduledEditor key={"assignment-" + assignmentCourse} courses={courseOptions}
+            suggestedId={assignmentCourse} items={items} onlyKinds={assessmentKinds}
+            label="Crear asignación o examen" onSave={(id, data) => act(() => request(`/sections/${id}/items`, "POST", data))} />}
+          {assignments.length ? <ul className="academic-assignment-list">
+            {assignments.map(item => <li key={item.id}>
+              {itemButton(item)}
+              <small>{courseLabel(courseById.get(item.section_id))}</small>
+            </li>)}</ul> : <p className="portal-empty">{t("No hay asignaciones para mostrar.")}</p>}
+        </>}
+
+        {page === "avisos" && <>
+          <div className="academic-filters academic-filter-grid">
+            <label className="field"><span>{t("Agrupar avisos")}</span><select value={period}
+              onChange={event => setPeriod(event.target.value)}><option value="día">{t("Por día")}</option><option value="semana">{t("Por semana")}</option></select></label>
+            <label className="field"><span>{t(period === "semana" ? "Fecha dentro de la semana" : "Fecha del aviso")}</span>
+              <input type="date" value={from} onChange={event => setFrom(event.target.value)} max={today()} /></label>
+            {staff && <FilterSelect label="Origen" value={source} onChange={setSource} options={Object.entries(noticeOrigins)} all="Todos los orígenes" />}
+          </div>
+          {!Object.keys(groupedNotices).length && <p className="portal-empty">{t("Sin avisos en este período.")}</p>}
+          {Object.entries(groupedNotices).map(([day, rows]) => <section key={day} className="academic-subpanel academic-notice-group">
+            <h3>{period === "semana" ? `${t("Semana del")} ${dayLabel(locale, day)} — ${dayLabel(locale, shiftDay(day, 6))}` : dayLabel(locale, day)}</h3>
+            {Object.entries(groupBy(rows, row => dayKey.format(epoch(row.created_at)))).map(([noticeDay, dayRows]) =>
+              <div className="academic-notice-day" key={noticeDay}>
+                {period === "semana" && <h4>{dayLabel(locale, noticeDay)}</h4>}
+                {staff ? Object.entries(groupBy(dayRows, row => row.source)).map(([origin, originRows]) =>
+                  <div key={origin} className="academic-notice-source">
+                    {period === "semana" ? <h5>{t(noticeOrigins[origin] ?? origin)}</h5> : <h4>{t(noticeOrigins[origin] ?? origin)}</h4>}
+                    {originRows.map(row => <NoticeRow key={row.id} row={row} />)}
+                  </div>) : dayRows.map(row => <NoticeRow key={row.id} row={row} />)}
+              </div>)}
+          </section>)}
+        </>}
+
+        {page === "envio" && section && <>
+          <p className="academic-muted">{t("Solo se enviarán avisos a las cuentas activas de este paralelo.")}</p>
+          <CourseNotice key={section.id} members={members} admin={admin} emailChannel={emailChannel} onSend={data =>
+            act(() => request(selectionPath + "/notices", "POST", data),
+              data.email ? "Aviso publicado y correo encolado." : "Aviso publicado.")} />
+        </>}
+
+        {page === "personas" && section && <>
+          <h3>{t("Integrantes del paralelo")}</h3>
+          {!members.length && <p className="portal-empty">{t("No hay integrantes asignados a este paralelo.")}</p>}
+          <ul className="academic-assignment-list">{members.map((member) => <li key={member.id}><strong>{member.name}</strong> · {t(member.role)}
+            {!member.active && <small>{t("Cuenta suspendida")}</small>}
+            {admin && !(section.source_course && member.role === "estudiante") && <button type="button" onClick={() => act(() =>
+              request(selectionPath + `/members/${member.id}?enabled=false`, "PUT"))}>{t("Retirar del curso")}</button>}
+          </li>)}</ul>
+          {admin && <Form label="Asignar cuenta al curso" onSave={(data) => act(() =>
+            request(selectionPath + `/members/${data.user_id}`, "PUT"))}>
+            <Select name="user_id" label="Cuenta" options={accounts
+              .filter((account) => account.active && !account.roles.includes("administrador") &&
+                (!section.source_course || account.roles.includes("profesor")))
+              .map((account) => [account.id, `${account.name} · ${account.roles.map(t).join(", ")}`])} />
+          </Form>}
+          <h3>{t("Asistencia por clase")}</h3>
+          {!courseItems.some(item => item.kind === "clase") && <p className="portal-empty">{t("No hay clases para registrar asistencia.")}</p>}
+          <ul className="academic-assignment-list">{courseItems.filter(item => item.kind === "clase").map(item =>
+            <li key={item.id}>{itemButton(item)}</li>)}</ul>
+        </>}
+
+        {page === "cuentas" && admin && <>
+          <details><summary>{t("Crear cuenta")}</summary><AccountForm onSave={(data) => act(() => request("/users", "POST", data))} /></details>
+          <label className="field"><span>{t("Buscar usuarios por nombre o correo")}</span>
+            <input type="search" value={accountSearch} onChange={(event) => setAccountSearch(event.target.value)} /></label>
+          {!accountRows.length && <p className="portal-empty">{t("No hay usuarios que coincidan.")}</p>}
+          {accountRows.map((account) => <details key={account.id} className="academic-account-row">
+            <summary><strong>{account.name}</strong> · <span>{account.roles.map(t).join(", ")}</span>
+              {" "}<span className="portal-status" data-muted={!account.active}>{account.active ? t("Activa") : t("Suspendida")}</span>
+              <small>{account.email}</small>
+            </summary>
+            {account.source_managed
+              ? <p>{t("La identidad se administra en admisiones.")}</p>
+              : <AccountForm key={JSON.stringify(account)} account={account}
+                  onSave={(data) => act(() => request(`/users/${account.id}`, "PUT", data))} />}
+            {account.source_managed && account.academic_enabled != null &&
+              account.roles.includes("estudiante") &&
+              <div className="academic-actions">
+                <span>{t(account.academic_enabled ? "Acceso académico habilitado" : "Sin acceso al aula académica")}</span>
+                <button type="button" className="button button-light" onClick={() => act(() =>
+                  request(`/access/${account.id}`, "PUT", {enabled: !account.academic_enabled}))}>
+                  {t(account.academic_enabled ? "Retirar acceso académico" :
+                    "Habilitar como estudiante")}
+                </button>
+              </div>}
+            <Form label="Restablecer contraseña" onSave={(data) => act(() =>
+              request(`/users/${account.id}/password`, "PUT", data))}>
+              <Text name="password" label="Contraseña nueva (mínimo 12 caracteres)" type="password" maxLength={256} />
+            </Form>
+            {account.id !== profile.id && !account.source_managed && <button className="button button-light" type="button" onClick={() => {
+              if (window.confirm(`¿Eliminar el acceso y los datos de contacto de ${account.name}?`)) {
+                act(() => request(`/users/${account.id}`, "DELETE"));
+              }
+            }}>{t("Eliminar cuenta")}</button>}
+          </details>)}
+        </>}
+
+        {page !== "cursos" && activityDetail}
       </fieldset>
     </section>
   </div>;
@@ -668,7 +780,7 @@ function ScheduledEditor({ courses, suggestedId, items, onlyKinds, label, onSave
   </details>;
 }
 
-function CourseNotice({ members, admin, onSend }) {
+function CourseNotice({ members, admin, emailChannel, onSend }) {
   const { t } = usePortalLanguage();
   const [mode, setMode] = useState("group");
   const recipients = members.filter(row => row.active && row.role === "estudiante");
@@ -685,7 +797,9 @@ function CourseNotice({ members, admin, onSend }) {
       options={recipients.map(row => [row.id, row.name])} />}
     {disabled && <p className="portal-empty">{t("No hay destinatarios activos para esta opción.")}</p>}
     <Text name="title" label="Asunto" maxLength={160} /><Area name="body" label="Mensaje" required maxLength={2200} />
-    <label className="academic-check"><input type="checkbox" name="email" /> {t("Encolar también por correo")}</label>
+    {emailChannel && <label className="academic-check"><input type="checkbox" name="email" />
+      {t(emailChannel === "simulation" ? "Simular también el correo a estudiantes" : "Encolar también el correo a estudiantes")}
+    </label>}
   </Form>;
 }
 

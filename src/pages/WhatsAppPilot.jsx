@@ -1,4 +1,5 @@
 import { usePortalLanguage } from "../services/portalLanguage.jsx";
+import { NoraConversation } from "../components/ui/NoraConversation.jsx";
 import { AcademicEmail } from "./AcademicEmail.jsx";
 import { useEffect, useState } from "react";
 import { whatsappPilotRequest as request } from "../services/whatsappPilotApi.js";
@@ -137,30 +138,42 @@ export function WhatsAppPilot({ staff, contextItemId, onSessionExpired, nativeAd
 
   function bind(event) {
     event.preventDefault();
-    const number = String(new FormData(event.currentTarget).get("number")).trim();
+    const fields = new FormData(event.currentTarget);
+    const payload = account?.source_phone_required ? {} : { number: String(fields.get("number") ?? "").trim() };
     act(async () => {
-      const result = await request("/me/link", "POST", { number });
+      const result = await request("/me/link", "POST", payload);
       setLink(result);
     });
   }
 
-  if (disabled) return <section className="card"><h3>{t("Asistente académico")}</h3>
-    <p>{t("WhatsApp no está habilitado en este entorno.")}</p></section>;
+  if (disabled) return <section className="whatsapp-pilot">
+    <section className="card"><h3>{t("Asistente académico")}</h3>
+      <p>{t("WhatsApp no está habilitado en este entorno.")}</p>
+    </section>
+    {staff && <AcademicEmail />}
+  </section>;
 
   return (
     <section className="whatsapp-pilot" aria-labelledby="whatsapp-pilot-heading">
       <h2 id="whatsapp-pilot-heading">{t("NORA · Asistente académico")}</h2>
       {mode?.mode === "simulation" && <p>{t("Los mensajes y estados de entrega se simulan en esta base de pruebas.")}</p>}
-      {mode?.mode === "cloud" && <p>Ventana de Cloud API hasta {new Date(mode.expires_at).toLocaleString(locale === "en" ? "en-US" : "es-EC")}. El chat de esta pantalla es una vista de prueba.</p>}
+      {mode?.mode === "cloud" && <p>{t("WhatsApp Business está configurado. Vincula tu número para usar Nora desde WhatsApp.")}
+        {mode.expires_at && <> {t("Fin de la prueba:")} {new Date(mode.expires_at).toLocaleString(locale === "en" ? "en-US" : "es-EC")}.</>}
+      </p>}
+      {staff && mode?.reminders_available === false &&
+        <p>{t("Los recordatorios necesitan una plantilla aprobada en Meta.")}</p>}
       {error && <p role="alert">{error}</p>}
       {feedback && <p role="status">{t(feedback)}</p>}
       <fieldset className="whatsapp-pilot-tools" disabled={busy || !mode}>
         {staff ? (
-          <button type="button" className="button button-primary" onClick={() => act(async () => {
-            const { queued, sent, mode: transport } = await request("/reminders/run", "POST");
-            await refreshNotices();
-            setFeedback(`Avisos nuevos: ${queued}. ${transport === "cloud" ? "Aceptados por Meta" : "Envíos simulados"}: ${sent}.`);
-          })}>{t("Ejecutar recordatorios")}</button>
+          <button type="button" className="button button-primary" disabled={mode?.reminders_available === false} onClick={() => {
+            if (mode.mode === "cloud" && !window.confirm(t("¿Procesar los recordatorios de WhatsApp para los números verificados que aceptaron recibirlos?"))) return;
+            act(async () => {
+              const { queued, sent, mode: transport } = await request("/reminders/run", "POST");
+              await refreshNotices();
+              setFeedback(`Avisos nuevos: ${queued}. ${transport === "cloud" ? "Aceptados por Meta" : "Envíos simulados"}: ${sent}.`);
+            });
+          }}>{t("Ejecutar recordatorios")}</button>
         ) : (
           <>
             <section className="card" aria-label={t("Número de WhatsApp")}>
@@ -168,12 +181,16 @@ export function WhatsAppPilot({ staff, contextItemId, onSessionExpired, nativeAd
               {account?.linked
                 ? <p>{t("Número vinculado terminado en")} <strong>{account.last_digits}</strong>.</p>
                 : <p>{t("No tienes un número vinculado.")}</p>}
-              {mode?.link_available && <form className="academic-form" onSubmit={bind}>
-                <label className="field"><span>{t("Tu número con código de país")}</span>
+              {account?.source_phone_required && (account.registered_last_digits
+                ? <p>{t("Número registrado en la plataforma terminado en")} <strong>{account.registered_last_digits}</strong>.</p>
+                : <p>{t("No encontramos un número de WhatsApp válido en tu registro. Pide a administración que lo actualice.")}</p>)}
+              {mode?.link_available && account && (!account.source_phone_required || account.registered_last_digits) &&
+                <form className="academic-form" onSubmit={bind}>
+                {!account.source_phone_required && <label className="field"><span>{t("Tu número con código de país")}</span>
                   <input name="number" type="tel" autoComplete="tel" placeholder="+593991234567"
                     pattern="\+[1-9][0-9]{7,14}" maxLength={16} required />
-                </label>
-                <button type="submit" className="button button-primary">{t(account?.linked ? "Vincular otro número" : "Vincular WhatsApp")}</button>
+                </label>}
+                <button type="submit" className="button button-primary">{t(account.linked && !account.source_phone_required ? "Vincular otro número" : "Vincular WhatsApp")}</button>
               </form>}
               {link && <div className="whatsapp-pilot-actions">
                 <p>{t("Abre WhatsApp desde tu número y envía el mensaje preparado. El enlace vence en 10 minutos.")}</p>
@@ -203,6 +220,7 @@ export function WhatsAppPilot({ staff, contextItemId, onSessionExpired, nativeAd
                 }}>{t("Desvincular WhatsApp")}</button></div>
               </>}
             </section>
+            <NoraConversation key={contextItemId ?? "nora-chat"} itemId={contextItemId} onSessionExpired={onSessionExpired} />
             <section className="card" aria-label={t("Asistente académico")}>
               <h3>{t("Asistente académico")}</h3>
               <p>{t("Consulta aquí tus datos del portal, incluso sin vincular WhatsApp.")}</p>
@@ -246,7 +264,7 @@ export function WhatsAppPilot({ staff, contextItemId, onSessionExpired, nativeAd
           await refreshNotices();
         }) : null} />
       </fieldset>
-      {staff && <AcademicEmail sections={sections} onProcessed={refreshNotices} />}
+      {staff && <AcademicEmail sections={sections} />}
     </section>
   );
 }

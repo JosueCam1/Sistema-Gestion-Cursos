@@ -17,31 +17,31 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from .admissions_nora import native_reply
 from .models import User, UserRole
 from .security import db_session
 from .whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotInbound, PilotNotice
-from .whatsapp_pilot import assistant_reply, contextual_reply, reminder_due_flag
+from .whatsapp_pilot import nora_reply, reminder_due_flag
 from .whatsapp_links import confirm_link
+from .whatsapp_registry import PHONE, eligible_number, registered_phone
 
 router = APIRouter(prefix="/whatsapp/webhook", tags=["WhatsApp Cloud"])
 logger = logging.getLogger(__name__)
-PHONE = re.compile(r"[1-9][0-9]{7,14}")
 GRAPH_STATUSES = {"sent": "enviado", "delivered": "entregado", "read": "leido", "failed": "fallido"}
 
 
 @dataclass(frozen=True)
 class CloudSettings:
-    started: datetime
+    started: datetime | None
     version: str
     phone_id: str
     allowlist: frozenset[str]
-    template: str
-    language: str
+    template: str | None
+    language: str | None
     token: str = field(repr=False)
     app_secret: str = field(repr=False)
     verify_token: str = field(repr=False)
     business_number: str | None = None
+    registered_only: bool = False
 
     @classmethod
     def from_env(cls):
@@ -49,8 +49,13 @@ class CloudSettings:
             return None
         if environ.get("WHATSAPP_MODE") != "cloud":
             raise ValueError("WHATSAPP_MODE debe ser simulation o cloud.")
-        names = ("PILOT_START", "GRAPH_VERSION", "PHONE_ID", "ALLOWLIST",
-                 "TEMPLATE", "LANGUAGE", "TOKEN", "APP_SECRET", "VERIFY_TOKEN")
+        scope = environ.get("WHATSAPP_CLOUD_SCOPE", "pilot").strip()
+        if scope not in {"pilot", "registered"}:
+            raise ValueError("WHATSAPP_CLOUD_SCOPE debe ser pilot o registered.")
+        registered = scope == "registered"
+        names = ("GRAPH_VERSION", "PHONE_ID", "TOKEN", "APP_SECRET", "VERIFY_TOKEN")
+        if not registered:
+            names += ("PILOT_START", "ALLOWLIST", "TEMPLATE", "LANGUAGE")
         values = {name: environ.get(f"WHATSAPP_{name}", "").strip() for name in names}
         missing = [f"WHATSAPP_{name}" for name, value in values.items() if not value]
         if missing:
@@ -58,22 +63,36 @@ class CloudSettings:
         business_number = environ.get("WHATSAPP_BUSINESS_NUMBER", "").strip().removeprefix("+")
         if business_number and not PHONE.fullmatch(business_number):
             raise ValueError("WHATSAPP_BUSINESS_NUMBER debe ser un número internacional.")
-        started = datetime.fromisoformat(values["PILOT_START"])
-        allowlist = frozenset(number.strip().removeprefix("+") for number in values["ALLOWLIST"].split(","))
-        if (started.tzinfo is None or not re.fullmatch(r"v[0-9]+\.[0-9]+", values["GRAPH_VERSION"])
+        if registered and (not business_number or not environ.get("MIL22_NATIVE_DATABASE_URL", "").strip()):
+            raise ValueError("El modo registrado requiere WHATSAPP_BUSINESS_NUMBER y MIL22_NATIVE_DATABASE_URL.")
+        started = None if registered else datetime.fromisoformat(values["PILOT_START"])
+        allowlist = frozenset() if registered else frozenset(
+            number.strip().removeprefix("+") for number in values["ALLOWLIST"].split(","))
+        if ((started is not None and started.tzinfo is None) or not re.fullmatch(r"v[0-9]+\.[0-9]+", values["GRAPH_VERSION"])
                 or not values["PHONE_ID"].isascii() or not values["PHONE_ID"].isdigit()
                 or any(not PHONE.fullmatch(number) for number in allowlist)):
             raise ValueError("Revisa fecha con zona, versión Graph, ID del número y lista de prueba.")
-        return cls(started.astimezone(timezone.utc), values["GRAPH_VERSION"], values["PHONE_ID"],
-                   allowlist, values["TEMPLATE"], values["LANGUAGE"], values["TOKEN"],
-                   values["APP_SECRET"], values["VERIFY_TOKEN"], business_number or None)
+        template = environ.get("WHATSAPP_TEMPLATE", "").strip() or None
+        language = environ.get("WHATSAPP_LANGUAGE", "").strip() or None
+        if bool(template) != bool(language):
+            raise ValueError("Configura juntos WHATSAPP_TEMPLATE y WHATSAPP_LANGUAGE.")
+        return cls(started.astimezone(timezone.utc) if started else None,
+                   values["GRAPH_VERSION"], values["PHONE_ID"], allowlist, template, language,
+                   values["TOKEN"], values["APP_SECRET"], values["VERIFY_TOKEN"],
+                   business_number or None, registered)
 
     @property
-    def expires_at(self) -> datetime:
-        return self.started + timedelta(days=30)
+    def expires_at(self) -> datetime | None:
+        return self.started + timedelta(days=30) if self.started is not None else None
+
+    @property
+    def reminders_available(self) -> bool:
+        return bool(self.active() and self.template and self.language)
 
     def active(self) -> bool:
-        return self.started <= datetime.now(timezone.utc) < self.expires_at
+        if self.registered_only:
+            return True
+        return self.started is not None and self.started <= datetime.now(timezone.utc) < self.expires_at
 
     def require_active(self):
         if not self.active():
@@ -81,8 +100,8 @@ class CloudSettings:
 
     def send(self, number: str, message: dict) -> str:
         self.require_active()
-        if number not in self.allowlist:
-            raise ValueError("El destinatario está fuera de la lista de prueba.")
+        if not PHONE.fullmatch(number) or (not self.registered_only and number not in self.allowlist):
+            raise ValueError("El destinatario no es un número habilitado.")
         response = httpx.post(
             f"https://graph.facebook.com/{self.version}/{self.phone_id}/messages",
             headers={"Authorization": f"Bearer {self.token}"},
@@ -96,13 +115,15 @@ class CloudSettings:
         return provider_id
 
 
-def dispatch(db: Session, cloud: CloudSettings) -> int:
+def dispatch(db: Session, cloud: CloudSettings, admissions=None) -> int:
     cloud.require_active()
+    if not cloud.reminders_available:
+        return 0
     candidates = db.execute(
-        select(PilotNotice.id, PilotActivity.title, PilotActivity.due_on,
-               PilotContact.number, PilotContact.opted_in, User.active,
+        select(PilotNotice.id, User.id, PilotActivity.title, PilotActivity.due_on,
+               PilotContact.number, PilotContact.opted_in, PilotContact.last_link_id, User.active,
                UserRole.user_id, PilotEnrollment.user_id, PilotActivity.enabled,
-               reminder_due_flag(PilotNotice.user_id))
+               reminder_due_flag(PilotNotice.user_id, cloud.registered_only))
         .join(PilotActivity, PilotActivity.id == PilotNotice.activity_id)
         .join(User, User.id == PilotNotice.user_id)
         .outerjoin(PilotContact, PilotContact.user_id == User.id)
@@ -112,11 +133,13 @@ def dispatch(db: Session, cloud: CloudSettings) -> int:
         .where(PilotNotice.status == "pendiente").order_by(PilotNotice.id).limit(25)
     ).all()
     sent = 0
-    for notice_id, title, date, phone, consent, active, student, enrolled, enabled, due in candidates:
+    for notice_id, user_id, title, date, phone, consent, verified, active, student, enrolled, enabled, due in candidates:
         cloud.require_active()
         number = (phone or "").removeprefix("+")
         eligible = bool(consent and active and student is not None and enrolled is not None
-                        and enabled and due and number in cloud.allowlist)
+                        and enabled and due and (verified or not cloud.registered_only) and eligible_number(
+                            cloud, registered_phone(db, admissions, user_id), phone,
+                        ))
         claim = db.execute(update(PilotNotice).where(
             PilotNotice.id == notice_id, PilotNotice.status == "pendiente",
         ).values(status="procesando" if eligible else "cancelado"))
@@ -177,7 +200,8 @@ def update_cloud_status(db: Session, event: dict):
 def handle_inbound(db: Session, cloud: CloudSettings, message: dict, admissions=None):
     number = message.get("from")
     message_id = message.get("id")
-    if (not isinstance(number, str) or number not in cloud.allowlist
+    if (not isinstance(number, str) or not PHONE.fullmatch(number)
+            or (not cloud.registered_only and number not in cloud.allowlist)
             or not isinstance(message_id, str) or not 1 <= len(message_id) <= 255
             or message.get("group_id") or message.get("type") != "text"):
         return
@@ -195,7 +219,7 @@ def handle_inbound(db: Session, cloud: CloudSettings, message: dict, admissions=
     code = re.fullmatch(r"(?i:VINCULAR) ([A-Za-z0-9_-]{32})", body.strip())
     if code:
         if cloud.business_number:
-            reply = confirm_link(db, number, code[1])
+            reply = confirm_link(db, number, code[1], cloud, admissions)
             if reply:
                 send_reply(cloud, number, reply)
         return
@@ -203,9 +227,10 @@ def handle_inbound(db: Session, cloud: CloudSettings, message: dict, admissions=
     user_id = db.scalar(
         select(PilotContact.user_id).join(User, User.id == PilotContact.user_id)
         .join(UserRole, and_(UserRole.user_id == User.id, UserRole.role == "estudiante"))
-        .where(PilotContact.number == "+" + number, User.active == true())
+        .where(PilotContact.number == "+" + number, User.active == true(),
+               PilotContact.last_link_id.is_not(None) if cloud.registered_only else true())
     )
-    if user_id is None:
+    if user_id is None or not eligible_number(cloud, registered_phone(db, admissions, user_id), "+" + number):
         return
     try:
         db.add(PilotInbound(message_id=message_id))
@@ -227,13 +252,16 @@ def handle_inbound(db: Session, cloud: CloudSettings, message: dict, admissions=
     else:
         context = re.fullmatch(r"nora ([1-9][0-9]{0,9})", incoming)
         item_id = int(context[1]) if context else None
-        option = options.get(incoming, "ayuda")
-        reply = native_reply(db, admissions, user_id, option)
-        if reply is None:
-            if item_id is not None and item_id <= 2147483647:
-                reply = contextual_reply(db, user_id, item_id)
-            else:
-                reply = assistant_reply(db, user_id, option)
+        if not context and incoming not in options and environ.get("NORA_WHATSAPP_CHAT_ENABLED") == "true":
+            from .nora_chat import answer
+            result = answer(db, admissions, user_id, body)
+            reply = result["reply"]
+            if result["sources"]:
+                reply += "\n\nFuente: " + "; ".join(source["title"] for source in result["sources"])
+        else:
+            option = options.get(incoming, "ayuda")
+            reply = nora_reply(db, admissions, user_id, option,
+                               item_id if item_id is not None and item_id <= 2147483647 else None)
 
     send_reply(cloud, number, reply)
 

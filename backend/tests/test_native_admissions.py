@@ -257,7 +257,7 @@ def test_same_professor_identity_teaches_assigned_parallel_and_tutors_separately
     activity = {"kind":"tarea", "title":"Tarea del grupo A", "published":True,
                 "starts_at":f"{day_now() + timedelta(days=2)}T14:00:00-05:00"}
     assert client.post(f"{academic}/sections/{second}/items", json=activity).status_code == 404
-    identifier(client.post(f"{academic}/sections/{first}/items", json=activity))
+    task = identifier(client.post(f"{academic}/sections/{first}/items", json=activity))
     assert client.post(f"{academic}/sections/{first}/notices",
                        json={"title":"Aviso A", "body":"Solo para el grupo A."}).status_code == 201
 
@@ -266,6 +266,22 @@ def test_same_professor_identity_teaches_assigned_parallel_and_tutors_separately
     assert {row["id"] for row in client.get(academic + "/sections").json()} == {first}
     assert client.get(f"{academic}/sections/{first}/items").json()[0]["title"] == "Tarea del grupo A"
     assert client.get(academic + "/overview").json()["upcoming"][0]["title"] == "Tarea del grupo A"
+    assert {row["id"] for row in client.get(academic + "/overview").json()["pending"]} == {task}
+    assert client.get(f"{academic}/sections/{second}/grade-summary").status_code == 404
+    assert client.get(f"{academic}/sections/{first}/grade-summary").json() == []
+    assert client.post(f"{academic}/items/{task}/submissions", json={"body":"Respuesta de prueba"}).status_code == 201
+    assert client.get(academic + "/overview").json()["pending"] == []
+    enter(client, "tutor")
+    assert client.put(f"{academic}/items/{task}/grades/{student}", json={"score":92}).status_code == 200
+    assert client.get(f"{academic}/sections/{first}/grade-summary").json() == [{"item_id":task,"graded_count":1}]
+    enter(client, "aspirante")
+    assert client.get(f"{academic}/sections/{first}/grade-summary").json() == [{"item_id":task,"score":92}]
+    home = client.get(academic + "/student-home").json()
+    assert [(row["id"], row["average"]) for row in home["courses"]] == [(first, 92)]
+    assert [(row["id"], row["status"]) for row in home["assignments"]] == [(task, "entregada")]
+    assert [(row["id"], row["section_id"]) for row in home["teachers"]] == [(teacher, first)]
+    assert [row["title"] for row in home["notices"]] == ["Aviso A"]
+
     assert client.get(academic + "/inbox").json()[0]["title"] == "Aviso A"
     assert client.post(f"{academic}/sections/{first}/items", json=activity).status_code == 404
 

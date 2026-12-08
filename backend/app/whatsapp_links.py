@@ -9,18 +9,28 @@ from sqlalchemy.exc import IntegrityError
 
 from .models import User, UserRole
 from .whatsapp_models import PilotContact, PilotLink
+from .whatsapp_registry import eligible_number, registered_phone
 
 
 def digest(code):
     return sha256(code.encode("ascii")).hexdigest()
 
 
-def start_link(db, user_id, number, cloud):
+def start_link(db, user_id, number, cloud, admissions=None):
     if not cloud or not cloud.business_number:
         raise HTTPException(409, "La vinculación por WhatsApp todavía no está configurada.")
     cloud.require_active()
-    if number[1:] not in cloud.allowlist:
-        raise HTTPException(422, "Ese número no está habilitado para este piloto.")
+    registry = registered_phone(db, admissions, user_id)
+    if registry.native:
+        if not registry.number:
+            raise HTTPException(422, "No hay un teléfono institucional válido. Solicita que lo actualicen en Admisiones.")
+        if number is not None and number != registry.number:
+            raise HTTPException(422, "Usa únicamente el teléfono registrado en Admisiones.")
+        number = registry.number
+    elif cloud.registered_only:
+        raise HTTPException(403, "Se requiere una cuenta de estudiante con teléfono en Admisiones.")
+    if not eligible_number(cloud, registry, number):
+        raise HTTPException(422, "Ese número no está habilitado para vincular WhatsApp.")
     code = token_urlsafe(24)
     expires_at = int(time()) + 600
     challenge_digest = digest(code)
@@ -35,7 +45,7 @@ def start_link(db, user_id, number, cloud):
             "expires_at": expires_at, "request_id": challenge_digest[:24]}
 
 
-def confirm_link(db, number, code):
+def confirm_link(db, number, code, cloud, admissions=None):
     link = db.scalar(
         select(PilotLink).join(User, User.id == PilotLink.user_id)
         .join(UserRole, and_(UserRole.user_id == User.id, UserRole.role == "estudiante"))
@@ -45,6 +55,8 @@ def confirm_link(db, number, code):
     if link is None:
         return None
     user_id, phone, challenge_digest = link.user_id, link.number, link.digest
+    if not eligible_number(cloud, registered_phone(db, admissions, user_id), phone):
+        return None
     try:
         claim = db.execute(delete(PilotLink).where(
             PilotLink.user_id == user_id, PilotLink.digest == challenge_digest,
@@ -61,7 +73,7 @@ def confirm_link(db, number, code):
         if not contact:
             contact = PilotContact(user_id=user_id, number=phone, opted_in=False)
             db.add(contact)
-        elif contact.number != phone:
+        elif contact.number != phone or (cloud.registered_only and not contact.last_link_id):
             contact.number = phone
             contact.opted_in = False
         contact.last_link_id = challenge_digest[:24]
@@ -69,4 +81,4 @@ def confirm_link(db, number, code):
     except IntegrityError:
         db.rollback()
         return None
-    return "Tu número quedó vinculado. Escribe 1 para pendientes, 2 para plazos 3 para tutor o 4 para avisos. Los avisos son opcionales y se activan desde el portal."
+    return "Tu número quedó vinculado. Escribe 1 para pendientes, 2 para plazos, 3 para tutor o 4 para avisos. Los avisos son opcionales y se activan desde el portal."

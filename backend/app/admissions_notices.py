@@ -6,10 +6,10 @@ import json
 from os import environ
 from smtplib import SMTPException
 
-from sqlalchemy import and_, select, true
+from sqlalchemy import func, select, true
 from sqlalchemy.exc import IntegrityError
 
-from .academic_email import transport
+from .academic_email import SMTPConfig, mailbox
 from .admissions_core import AdmissionsStore
 
 MILESTONES = (15, 10, 5, 3, 1)
@@ -40,10 +40,10 @@ def enqueue_deadlines(conn, t, today):
     return count
 
 
-def process(store, allowlist, send=None, limit=100):
+def process(store, allowlist, send=None, limit=100, *, allow_all=False):
     """Claim once, commit before the provider call, and never retry uncertain sends."""
-    if send is not None and not allowlist:
-        raise ValueError("Los envíos reales requieren una lista de destinatarios autorizados.")
+    if send is not None and bool(allowlist) == allow_all:
+        raise ValueError("Se requiere una lista de prueba o permiso explícito para destinatarios institucionales.")
     mode = "SMTP" if send else "SIMULACION"
     t = store.tables
     n, q, u, e, c = (t[k] for k in ("NOTIFICACIONES_ENVIADAS", "PORTAL_ENVIO", "USUARIOS",
@@ -54,9 +54,8 @@ def process(store, allowlist, send=None, limit=100):
         .where(n.c.ESTADO_ENVIO == "PENDIENTE", u.c.ACTIVO == true(),
                n.c.ID_INSCRIPCION.is_(None) | (e.c.ID_POSTULANTE == n.c.ID_USUARIO),
                ~select(q.c.ID_NOTIFICACION).where(q.c.ID_NOTIFICACION == n.c.ID_NOTIFICACION, q.c.MODO == mode).exists()))
-    if send:
-        from sqlalchemy import func
-        eligible = eligible.where(func.lower(u.c.EMAIL).in_(allowlist))
+    if send and not allow_all:
+        eligible = eligible.where(func.lower(func.ltrim(func.rtrim(u.c.EMAIL))).in_(allowlist))
     with store.engine.connect() as conn:
         ids = conn.scalars(eligible.order_by(n.c.ID_NOTIFICACION).limit(limit)).all()
     result = Counter()
@@ -72,12 +71,16 @@ def process(store, allowlist, send=None, limit=100):
         if send:
             with store.engine.connect() as conn:
                 owner = conn.execute(select(u.c.EMAIL, u.c.ACTIVO, n.c.TIPO_EVENTO,
-                    n.c.ID_INSCRIPCION, e.c.ESTADO_PROCESO, c.c.FECHA_LIMITE, c.c.ACTIVO.label("CURSO_ACTIVO"))
+                    n.c.ID_INSCRIPCION, e.c.ID_POSTULANTE, e.c.ESTADO_PROCESO,
+                    c.c.FECHA_LIMITE, c.c.ACTIVO.label("CURSO_ACTIVO"), n.c.ID_USUARIO)
                     .select_from(n.join(u, u.c.ID_USUARIO == n.c.ID_USUARIO)
                                  .outerjoin(e, e.c.ID_INSCRIPCION == n.c.ID_INSCRIPCION)
                                  .outerjoin(c, c.c.ID_CURSO == e.c.ID_CURSO))
                     .where(n.c.ID_NOTIFICACION == identifier)).one_or_none()
-            if (not owner or not owner.ACTIVO or owner.EMAIL.casefold() not in allowlist or
+            address = mailbox(owner.EMAIL) if owner and owner.EMAIL else None
+            if (not owner or not owner.ACTIVO or not address or
+                (not allow_all and address.casefold() not in allowlist) or
+                (owner.ID_INSCRIPCION is not None and owner.ID_POSTULANTE != owner.ID_USUARIO) or
                 (owner.TIPO_EVENTO.startswith("VENCIMIENTO_") and (owner.ESTADO_PROCESO != "EN_CURSO"
                     or not owner.CURSO_ACTIVO or not owner.FECHA_LIMITE
                     or not owner.TIPO_EVENTO.endswith(f"_{owner.FECHA_LIMITE:%Y%m%d}")
@@ -85,7 +88,7 @@ def process(store, allowlist, send=None, limit=100):
                 final = "ERROR"
             else:
                 try:
-                    accepted = send(owner.EMAIL, "Aviso de admisiones",
+                    accepted = send(address, "Aviso de admisiones",
                                     "Tienes una actualización. Inicia sesión en el portal oficial para consultarla.")
                 except (OSError, SMTPException, ValueError):
                     final = "INCIERTO"
@@ -107,9 +110,14 @@ def main():
     parser.add_argument("--send", action="store_true", help="Usar SMTP para destinatarios previamente autorizados.")
     parser.add_argument("--queue-deadlines", action="store_true", help="Encolar recordatorios de fecha de cierre.")
     opts = parser.parse_args()
-    allowed = {email.strip().casefold() for email in environ.get("ACADEMIC_SMTP_TEST_RECIPIENTS", "").split(",") if email.strip()}
-    if opts.send and (not allowed or environ.get("ACADEMIC_EMAIL_MODE") != "smtp"):
-        parser.error("Para enviar se requiere SMTP y ACADEMIC_SMTP_TEST_RECIPIENTS no vacío.")
+    settings = None
+    if opts.send:
+        if environ.get("ACADEMIC_EMAIL_ENABLED") != "true" or environ.get("ACADEMIC_EMAIL_MODE") != "smtp":
+            parser.error("Para enviar se requiere el canal de correo habilitado en modo SMTP.")
+        try:
+            settings = SMTPConfig.from_environment()
+        except ValueError as error:
+            parser.error(str(error))
     store = AdmissionsStore.from_environment()
     if store is None:
         parser.error("Configura MIL22_NATIVE_DATABASE_URL.")
@@ -118,7 +126,9 @@ def main():
             today = datetime.now(timezone(timedelta(hours=-5))).date()
             with store.engine.begin() as conn:
                 print(json.dumps({"queued": enqueue_deadlines(conn, store.tables, today)}))
-        print(json.dumps(process(store, allowed, transport()[1] if opts.send else None)))
+        print(json.dumps(process(store, settings.allowlist if settings else frozenset(),
+                                 settings.send if settings else None,
+                                 allow_all=settings.allow_all if settings else False)))
     finally:
         store.close()
 

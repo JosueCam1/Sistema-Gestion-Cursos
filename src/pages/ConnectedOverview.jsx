@@ -21,11 +21,7 @@ const quickLinks = {
     ["Agenda", "Revisa tus próximas clases.", "calendario", CalendarDays],
     ["Enviar avisos", "Comunícate con tus paralelos.", "envio", Send],
   ],
-  estudiante: [
-    ["Mis cursos", "Encuentra tus temas y materiales.", "cursos", BookOpen],
-    ["Mis entregas", "Consulta tus asignaciones.", "tareas", ClipboardList],
-    ["Plazos", "Revisa las próximas fechas.", "calendario", CalendarDays],
-  ],
+
 };
 
 export function ConnectedOverview({ role, onNavigate, onSessionExpired, showSourceProgress = true }) {
@@ -57,22 +53,54 @@ export function ConnectedOverview({ role, onNavigate, onSessionExpired, showSour
     }}>{t("Reintentar")}</button>
   </Section>;
   if (!data) return <Section marker="01" title={t("Resumen")}><PortalLoading metrics /></Section>;
-  const { metrics, upcoming } = data;
+  const { metrics, upcoming, pending = [] } = data;
+  if (role === "estudiante") return <>
+    <Section marker="01" title={t("Pendientes por entregar")}>
+      <div className="connected-board-pad student-priority">
+        {pending.length ? <ul className="student-task-list">{pending.map(item => <li key={item.id}>
+          <button type="button" onClick={() => onNavigate("cursos", item)}>
+            <ClipboardList size={18} aria-hidden="true" />
+            <span><strong>{item.title}</strong><small>{item.subject} · {item.section}</small></span>
+            <small data-overdue={item.starts_at != null && item.starts_at * 1000 < Date.now()}>
+              {item.starts_at == null ? t("Sin fecha") : formatter(locale).format(new Date(item.starts_at * 1000))}
+            </small>
+          </button>
+        </li>)}</ul> : <p>{t("No tienes entregas pendientes.")}</p>}
+        <button type="button" className="button button-light" onClick={() => onNavigate("tareas")}>{t("Ver todas las asignaciones")}</button>
+      </div>
+    </Section>
+    <Section marker="02" title={t("Próximas fechas")}>
+      <div className="connected-board-pad student-priority">
+        {upcoming.length ? <ul className="student-task-list">{upcoming.map(item => <li key={item.id}>
+          <button type="button" onClick={() => onNavigate("cursos", item)}>
+            <CalendarDays size={18} aria-hidden="true" />
+            <span><strong>{item.title}</strong><small>{item.subject} · {item.section}</small></span>
+            <small>{formatter(locale).format(new Date(item.starts_at * 1000))}</small>
+          </button>
+        </li>)}</ul> : <p>{t("No tienes actividades próximas.")}</p>}
+        <button type="button" className="button button-light" onClick={() => onNavigate("calendario")}>{t("Ver calendario")}</button>
+      </div>
+    </Section>
+    {showSourceProgress && sourceEnrollments.length > 0 && <Section marker="03" title={t("Mi avance en admisiones")}>
+      <ul className="connected-overview-list">
+        {sourceEnrollments.map((row, index) => <li key={index}>
+          <div><strong>{row.course}</strong><small>{row.program} · {row.call}</small></div>
+          <span>{t("Avance")}: {row.progress}% · {row.grade}/100 · {row.status}</span>
+        </li>)}
+      </ul>
+    </Section>}
+  </>;
   const stats = role === "administrador" ? [
     ["Programas", metrics.programs, "programas"],
     ["Paralelos", metrics.sections, "cursos"],
     ["Cuentas activas", metrics.accounts, "cuentas"],
     ["Avisos", metrics.notices, "avisos"],
-  ] : role === "profesor" ? [
+  ] : [
     ["Paralelos asignados", metrics.sections, "cursos"],
     ["Actividades publicadas", metrics.published, "cursos"],
     ["Evaluaciones", metrics.assessments, "tareas"],
     ["Avisos", metrics.notices, "avisos"],
-  ] : [
-    ["Mis paralelos", metrics.sections, "cursos"],
-    ["Clases", metrics.classes, "calendario"],
-    ["Actividades disponibles", metrics.assessments, "tareas"],
-    ["Avisos recibidos", metrics.notices, "avisos"],
+
   ];
   return <>
     <Section marker="01" title={t("Resumen general")} hint={t("Datos del portal")}>
@@ -99,13 +127,6 @@ export function ConnectedOverview({ role, onNavigate, onSessionExpired, showSour
       <button type="button" className="button button-light" onClick={() => onNavigate("calendario")}>
         {role === "profesor" ? t("Ver agenda") : t("Ver plazos")}</button>
     </Section>}
-    {role === "estudiante" && showSourceProgress && sourceEnrollments.length > 0 && <Section marker="04" title={t("Mi avance en admisiones")}>
-      <ul className="connected-overview-list">
-        {sourceEnrollments.map((row, index) => <li key={index}>
-          <div><strong>{row.course}</strong><small>{row.program} · {row.call}</small></div>
-          <span>{t("Avance")}: {row.progress}% · {row.grade}/100 · {row.status}</span>
-        </li>)}
-      </ul>
-    </Section>}
+
   </>;
 }

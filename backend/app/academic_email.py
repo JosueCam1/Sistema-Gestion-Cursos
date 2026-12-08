@@ -1,4 +1,7 @@
+from dataclasses import dataclass, field
 from datetime import date
+from email.errors import HeaderParseError
+from email.headerregistry import Address
 from email.message import EmailMessage
 from os import environ
 from smtplib import SMTP, SMTP_SSL, SMTPException
@@ -12,9 +15,8 @@ from sqlalchemy import ForeignKey, String, Unicode, and_, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from .academic_access import academic_user_roles, require_academic
+from .academic_access import academic_roles_for, academic_user_roles, native_identifier, require_academic
 from .db import Base
-from .mil22_models import MilLink
 from .models import User, UserRole
 from .security import db_session, require_origin
 from .whatsapp_models import PilotActivity, PilotEnrollment, PilotSection
@@ -54,10 +56,6 @@ def recipients(section_id):
             .join(PilotEnrollment, PilotEnrollment.user_id == User.id)
             .join(UserRole, and_(UserRole.user_id == User.id, UserRole.role == "estudiante"))
             .where(PilotEnrollment.section_id == section_id, User.active == true()))
-    if environ.get("MIL22_NATIVE_DATABASE_URL", "").strip():
-        query = query.where(~select(MilLink.source_id).where(
-            MilLink.entity == "user", MilLink.portal_id == User.id,
-        ).exists())
     return query
 
 
@@ -94,49 +92,97 @@ def enqueue_deadlines(db: Session, today: date):
     return queued
 
 
-def transport():
-    mode = environ.get("ACADEMIC_EMAIL_MODE", "simulation")
-    if mode not in {"simulation", "smtp"}:
-        raise ValueError("ACADEMIC_EMAIL_MODE debe ser simulation o smtp.")
-    if mode == "simulation":
-        return mode, None
+def mailbox(value):
+    """Accept a single bare mailbox, never a display name or recipient list."""
+    if not isinstance(value, str) or any(char in value for char in "\r\n"):
+        return None
+    try:
+        parsed = Address(addr_spec=value.strip())
+    except (HeaderParseError, ValueError, IndexError):
+        return None
+    if not parsed.username or not parsed.domain:
+        return None
+    return parsed.addr_spec
 
-    host = environ["ACADEMIC_SMTP_HOST"]
-    sender = environ["ACADEMIC_SMTP_FROM"]
-    username = environ["ACADEMIC_SMTP_USER"]
-    password = environ["ACADEMIC_SMTP_PASSWORD"]
-    allowlist = {
-        address.strip().casefold() for address in
-        environ.get("ACADEMIC_SMTP_TEST_RECIPIENTS", "").split(",") if address.strip()
-    }
-    port = int(environ.get("ACADEMIC_SMTP_PORT", "465"))
-    tls = environ.get("ACADEMIC_SMTP_TLS", "implicit")
-    if tls not in {"implicit", "starttls"} or not all((host, sender, username, password)):
-        raise ValueError("Configuración SMTP incompleta.")
 
-    def send(address, subject, body):
-        if allowlist and address.casefold() not in allowlist:
+@dataclass(frozen=True)
+class SMTPConfig:
+    host: str
+    port: int
+    tls: str
+    sender: str
+    username: str = field(repr=False)
+    password: str = field(repr=False)
+    allowlist: frozenset[str]
+    allow_all: bool
+
+    @classmethod
+    def from_environment(cls):
+        tls = environ.get("ACADEMIC_SMTP_TLS", "implicit").strip().lower()
+        if tls not in {"implicit", "starttls"}:
+            raise ValueError("ACADEMIC_SMTP_TLS debe ser implicit o starttls.")
+        try:
+            port = int(environ.get("ACADEMIC_SMTP_PORT", "465" if tls == "implicit" else "587"))
+        except ValueError:
+            raise ValueError("ACADEMIC_SMTP_PORT debe ser un puerto SMTP válido.") from None
+        if not 1 <= port <= 65535:
+            raise ValueError("ACADEMIC_SMTP_PORT debe ser un puerto SMTP válido.")
+        host = environ.get("ACADEMIC_SMTP_HOST", "").strip()
+        sender = mailbox(environ.get("ACADEMIC_SMTP_FROM", ""))
+        username = environ.get("ACADEMIC_SMTP_USER", "").strip()
+        password = environ.get("ACADEMIC_SMTP_PASSWORD", "")
+        if not (host and sender and username and password.strip()):
+            raise ValueError("Faltan datos SMTP: revisa host, remitente, usuario y contraseña.")
+        allowlist = set()
+        for address in environ.get("ACADEMIC_SMTP_TEST_RECIPIENTS", "").split(","):
+            if address.strip():
+                parsed = mailbox(address)
+                if not parsed:
+                    raise ValueError("La lista de destinatarios SMTP contiene una dirección inválida.")
+                allowlist.add(parsed.casefold())
+        allow_all = environ.get("ACADEMIC_SMTP_ALLOW_ALL_RECIPIENTS", "").strip().lower() == "true"
+        if bool(allowlist) == allow_all:
+            raise ValueError("SMTP requiere una lista de prueba o autorización explícita para todos, no ambas.")
+        return cls(host, port, tls, sender, username, password, frozenset(allowlist), allow_all)
+
+    def send(self, address, subject, body):
+        address = mailbox(address)
+        if not address or (not self.allow_all and address.casefold() not in self.allowlist):
             return False
-
         message = EmailMessage()
-        message["From"], message["To"], message["Subject"] = sender, address, subject
+        message["From"], message["To"], message["Subject"] = self.sender, address, subject
         message.set_content(body)
         context = create_default_context()
-        connection = (SMTP_SSL(host, port, timeout=10, context=context)
-                      if tls == "implicit" else SMTP(host, port, timeout=10))
+        if self.tls == "implicit":
+            connection = SMTP_SSL(self.host, self.port, timeout=10, context=context)
+        else:
+            connection = SMTP(self.host, self.port, timeout=10)
         try:
-            if tls == "starttls":
+            if self.tls == "starttls":
                 connection.starttls(context=context)
-            connection.login(username, password)
-            connection.send_message(message, from_addr=sender, to_addrs=[address])
+            connection.login(self.username, self.password)
+            rejected = connection.send_message(message, from_addr=self.sender, to_addrs=[address])
         finally:
-            connection.close()
-        return True
+            # Do not confuse a failure closing the connection with acceptance.
+            try:
+                connection.close()
+            except OSError:
+                pass
+        return not rejected
 
-    return mode, send
+
+def transport():
+    mode = environ.get("ACADEMIC_EMAIL_MODE", "simulation").strip().lower()
+    if mode == "simulation":
+        return mode, None
+    if mode != "smtp":
+        raise ValueError("ACADEMIC_EMAIL_MODE debe ser simulation o smtp.")
+    if environ.get("ACADEMIC_EMAIL_ENABLED") != "true":
+        raise ValueError("Activa ACADEMIC_EMAIL_ENABLED antes de habilitar SMTP.")
+    return mode, SMTPConfig.from_environment().send
 
 
-def process_pending(db: Session, send):
+def process_pending(db: Session, send, store=None):
     pending = db.execute(select(EmailNotice.event_key, EmailNotice.user_id)
                          .where(EmailNotice.status == "pendiente")
                          .order_by(EmailNotice.event_key, EmailNotice.user_id).limit(100)).all()
@@ -152,8 +198,14 @@ def process_pending(db: Session, send):
         eligible = db.scalar(recipients(notice.section_id).where(User.id == user_id))
         if key.startswith("deadline:"):
             activity = db.get(PilotActivity, int(key.split(":", 1)[1]))
-            eligible = eligible and activity and activity.enabled
-        address = db.get(User, user_id).email if eligible else None
+            eligible = eligible and activity and activity.enabled and activity.due_on >= pilot_today()
+        recipient = db.get(User, user_id) if eligible else None
+        if recipient and environ.get("MIL22_NATIVE_DATABASE_URL", "").strip() and native_identifier(db, user_id) is not None:
+            # The bridge's mirrored mailbox alone cannot authorize a send. It must
+            # still match the active authoritative identity and have classroom access.
+            if store is None or "estudiante" not in academic_roles_for(db, recipient, store):
+                recipient = None
+        address = mailbox(recipient.email) if recipient else None
         if address is None:
             status = "cancelado"
         elif send is None:
@@ -161,7 +213,7 @@ def process_pending(db: Session, send):
         else:
             try:
                 accepted = send(address, notice.subject, notice.body)
-            except (OSError, SMTPException):
+            except (OSError, SMTPException, ValueError):
                 status = "sin_confirmacion"
             else:
                 status = "cancelado" if accepted is False else "aceptado_smtp"
@@ -188,19 +240,19 @@ def publish(data: Publication, db: Session = Depends(db_session)):
     return {"queued": queued}
 
 
-def process_email_reminders(db: Session, mode, send):
+def process_email_reminders(db: Session, mode, send, store=None):
     return {"mode": mode, "reminders": enqueue_deadlines(db, pilot_today()),
-            "processed": process_pending(db, send)}
+            "processed": process_pending(db, send, store)}
 
 
 @router.post("/run", dependencies=[Depends(require_origin)])
-def run(db: Session = Depends(db_session)):
-    return process_email_reminders(db, *transport())
+def run(request: Request, db: Session = Depends(db_session)):
+    return process_email_reminders(db, *transport(), request.app.state.admissions)
 
 
 @router.post("/run-all", dependencies=[Depends(require_origin)])
 def run_all(request: Request, db: Session = Depends(db_session)):
-    email = process_email_reminders(db, *transport())
+    email = process_email_reminders(db, *transport(), request.app.state.admissions)
     if not hasattr(request.app.state, "whatsapp_cloud"):
         return {"email": email, "whatsapp": None}
     try:

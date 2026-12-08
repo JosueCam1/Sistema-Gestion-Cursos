@@ -12,12 +12,14 @@ from sqlalchemy.orm import Session
 
 from .admissions_nora import is_native_account, native_reply
 from .academic import ASSESSMENTS, published_item
+from .academic_access import AcademicAccess, academic_roles_for
 from .academic_models import AcademicItem, AcademicNotice, AcademicSubmission, TeachingAssignment
 from .mil22_models import MilCourse, MilEvidence, MilLink, MilTutor
 from .models import User, UserRole
 from .security import current_user, db_session, require_origin, user_roles
 from .whatsapp_models import PilotActivity, PilotContact, PilotEnrollment, PilotLink, PilotNotice, PilotSection
 from .whatsapp_links import start_link
+from .whatsapp_registry import eligible_number, registered_phone
 
 router = APIRouter(prefix="/whatsapp/pilot", tags=["WhatsApp local"])
 mutating = [Depends(require_origin)]
@@ -38,9 +40,17 @@ def require_student(user: User = Depends(current_user), db: Session = Depends(db
     return user
 
 
-def reminder_due_for(user_id):
+def reminder_due_for(user_id, registered=False):
     old_only = true()
-    if environ.get("MIL22_NATIVE_DATABASE_URL", "").strip():
+    if registered:
+        old_only = (PilotActivity.academic_item_id.is_not(None)
+                    & select(AcademicAccess.user_id).where(
+                        AcademicAccess.user_id == user_id, AcademicAccess.role == "estudiante",
+                    ).correlate(PilotEnrollment, PilotNotice).exists()
+                    & ~select(MilCourse.section_id).where(
+                        MilCourse.section_id == PilotActivity.section_id,
+                    ).correlate(PilotActivity).exists())
+    elif environ.get("MIL22_NATIVE_DATABASE_URL", "").strip():
         old_only = ~select(MilLink.source_id).where(
             MilLink.entity == "user", MilLink.portal_id == user_id,
         ).correlate(PilotEnrollment, PilotNotice).exists()
@@ -59,12 +69,12 @@ def reminder_due_for(user_id):
     )
 
 
-def reminder_due_flag(user_id):
+def reminder_due_flag(user_id, registered=False):
     # SQL Server uses CASE to project predicates as values.
-    return case((reminder_due_for(user_id), 1), else_=0)
+    return case((reminder_due_for(user_id, registered), 1), else_=0)
 
 
-def eligible_recipients(db: Session):
+def eligible_recipients(db: Session, registered=False):
     return db.execute(
         select(PilotActivity, PilotEnrollment.user_id)
         .join(PilotEnrollment, PilotEnrollment.section_id == PilotActivity.section_id)
@@ -75,14 +85,15 @@ def eligible_recipients(db: Session):
             PilotNotice.user_id == PilotEnrollment.user_id,
             PilotNotice.activity_id == PilotActivity.id,
         ))
-        .where(PilotActivity.reminder_on <= pilot_today(), reminder_due_for(PilotEnrollment.user_id), PilotActivity.enabled == true(),
-               PilotContact.opted_in == true(), User.active == true(), PilotNotice.id.is_(None))
+        .where(PilotActivity.reminder_on <= pilot_today(), reminder_due_for(PilotEnrollment.user_id, registered), PilotActivity.enabled == true(),
+               PilotContact.opted_in == true(), User.active == true(), PilotNotice.id.is_(None),
+               PilotContact.last_link_id.is_not(None) if registered else true())
     ).all()
 
 
-def enqueue_reminders(db: Session) -> int:
+def enqueue_reminders(db: Session, registered=False) -> int:
     queued = 0
-    for activity, user_id in eligible_recipients(db):
+    for activity, user_id in eligible_recipients(db, registered):
         try:
             with db.begin_nested():
                 db.add(PilotNotice(
@@ -140,7 +151,7 @@ class AssistantInput(BaseModel):
 
 
 class LinkInput(BaseModel):
-    number: Annotated[str, StringConstraints(pattern=r"^\+[1-9][0-9]{7,14}$", max_length=16)]
+    number: Annotated[str, StringConstraints(pattern=r"^\+[1-9][0-9]{7,14}$", max_length=16)] | None = None
 
 
 class Consent(BaseModel):
@@ -172,7 +183,9 @@ def student_sections(db: Session, user_id: int):
 def mode(request: Request):
     cloud = request.app.state.whatsapp_cloud
     return {"mode": "cloud" if cloud else "simulation",
+            "scope": ("registered" if cloud.registered_only else "pilot") if cloud else None,
             "expires_at": cloud.expires_at if cloud else None,
+            "reminders_available": not cloud or cloud.reminders_available,
             "link_available": bool(cloud and cloud.active() and cloud.business_number)}
 
 
@@ -206,8 +219,17 @@ def save_invite(section_id: int, data: Invite, db: Session = Depends(db_session)
     return {"invite_url": data.url}
 
 
-def student_contact(db: Session, user: User) -> PilotContact:
+def current_verified_contact(db, user, request, registry=None):
     contact = db.get(PilotContact, user.id)
+    cloud = request.app.state.whatsapp_cloud
+    return contact if (contact and (not cloud or not cloud.registered_only or contact.last_link_id)
+                       and eligible_number(cloud, registry or registered_phone(
+                           db, request.app.state.admissions, user.id,
+                       ), contact.number)) else None
+
+
+def student_contact(db: Session, user: User, request: Request) -> PilotContact:
+    contact = current_verified_contact(db, user, request)
     if not contact or "estudiante" not in user_roles(db, user.id):
         raise HTTPException(404, "Esta cuenta no tiene un número vinculado en el piloto.")
     return contact
@@ -216,25 +238,29 @@ def student_contact(db: Session, user: User) -> PilotContact:
 @router.get("/me/chat")
 def chat_entry(request: Request, user: User = Depends(require_student), db: Session = Depends(db_session)):
     cloud = request.app.state.whatsapp_cloud
-    contact = db.get(PilotContact, user.id)
-    if not (cloud and cloud.active() and cloud.business_number and contact
-            and contact.number.removeprefix("+") in cloud.allowlist):
+    if not (cloud and cloud.active() and cloud.business_number and current_verified_contact(db, user, request)):
         return {"url": None}
     return {"url": f"https://wa.me/{cloud.business_number}"}
 
 
 @router.get("/me/link")
-def link_status(user: User = Depends(require_student), db: Session = Depends(db_session)):
-    contact = db.get(PilotContact, user.id)
-    return {"linked": contact is not None, "last_digits": contact.number[-4:] if contact else None,
-            "enabled": bool(contact and contact.opted_in),
-            "last_link_id": contact.last_link_id if contact else None}
+def link_status(request: Request, user: User = Depends(require_student), db: Session = Depends(db_session)):
+    registry = registered_phone(db, request.app.state.admissions, user.id)
+    cloud = request.app.state.whatsapp_cloud
+    contact = current_verified_contact(db, user, request, registry)
+    result = {"linked": contact is not None, "last_digits": contact.number[-4:] if contact else None,
+              "enabled": bool(contact and contact.opted_in),
+              "last_link_id": contact.last_link_id if contact else None}
+    if registry.native or (cloud and cloud.registered_only):
+        result.update(source_phone_required=True,
+                      registered_last_digits=registry.number[-4:] if registry.number else None)
+    return result
 
 
 @router.post("/me/link", status_code=201, dependencies=mutating)
 def create_link(data: LinkInput, request: Request, user: User = Depends(require_student),
                 db: Session = Depends(db_session)):
-    return start_link(db, user.id, data.number, request.app.state.whatsapp_cloud)
+    return start_link(db, user.id, data.number, request.app.state.whatsapp_cloud, request.app.state.admissions)
 
 
 @router.delete("/me/link", status_code=204, dependencies=mutating)
@@ -245,13 +271,13 @@ def unlink(user: User = Depends(require_student), db: Session = Depends(db_sessi
 
 
 @router.get("/me/consent")
-def get_consent(user: User = Depends(current_user), db: Session = Depends(db_session)):
-    return {"enabled": student_contact(db, user).opted_in}
+def get_consent(request: Request, user: User = Depends(current_user), db: Session = Depends(db_session)):
+    return {"enabled": student_contact(db, user, request).opted_in}
 
 
 @router.put("/me/consent", dependencies=mutating)
-def save_consent(data: Consent, user: User = Depends(current_user), db: Session = Depends(db_session)):
-    student_contact(db, user).opted_in = data.enabled
+def save_consent(data: Consent, request: Request, user: User = Depends(current_user), db: Session = Depends(db_session)):
+    student_contact(db, user, request).opted_in = data.enabled
     db.commit()
     return {"enabled": data.enabled}
 
@@ -260,24 +286,55 @@ def save_consent(data: Consent, user: User = Depends(current_user), db: Session 
 def assistant(
     data: AssistantInput, request: Request, user: User = Depends(require_student), db: Session = Depends(db_session),
 ):
-    reply = native_reply(db, request.app.state.admissions, user.id, data.option)
-    if reply is not None:
-        return {"reply": reply}
-    if data.option == "detalle":
-        if data.item_id is None:
-            raise HTTPException(422, "Selecciona un tema o una asignación.")
-        return {"reply": contextual_reply(db, user.id, data.item_id)}
-    return {"reply": assistant_reply(db, user.id, data.option)}
+    if data.option == "detalle" and data.item_id is None:
+        raise HTTPException(422, "Selecciona un tema o una asignación.")
+    return {"reply": nora_reply(db, request.app.state.admissions, user.id, data.option,
+                                data.item_id if data.option == "detalle" else None)}
 
 
-def contextual_reply(db: Session, user_id: int, item_id: int) -> str:
+class NoraQuestion(BaseModel):
+    question: str = Field(min_length=1, max_length=750)
+    item_id: int | None = Field(default=None, ge=1, le=2147483647)
+
+
+@router.post("/me/question", dependencies=mutating)
+def natural_question(data: NoraQuestion, request: Request, user: User = Depends(require_student),
+                     db: Session = Depends(db_session)):
+    from .nora_chat import answer
+    return answer(db, request.app.state.admissions, user.id, data.question, data.item_id)
+
+
+def nora_reply(db, admissions, user_id, option, item_id=None):
+    if item_id is not None:
+        user = db.get(User, user_id)
+        if user is None or "estudiante" not in academic_roles_for(db, user, admissions):
+            return "Ese tema o asignación no está disponible en tus cursos."
+        return contextual_reply(db, user_id, item_id, classroom_only=is_native_account(db, admissions, user_id))
+    native = native_reply(db, admissions, user_id, option)
+    if native is None:
+        return assistant_reply(db, user_id, option)
+    if option in {"pendientes", "plazos", "tutor", "avisos"}:
+        user = db.get(User, user_id)
+        if user is not None and "estudiante" in academic_roles_for(db, user, admissions):
+            classroom = assistant_reply(db, user_id, option, classroom_only=True)
+            return (f"Aula académica:\n{classroom}\n\nAdmisiones:\n{native}")[:3900]
+    return native[:3900]
+
+
+def non_admissions_section(section_id):
+    return ~select(MilCourse.section_id).where(MilCourse.section_id == section_id).exists()
+
+
+def contextual_reply(db: Session, user_id: int, item_id: int, classroom_only=False) -> str:
+    query = select(AcademicItem.title, AcademicItem.kind, AcademicItem.starts_at, PilotSection.subject)
     item = db.execute(
-        select(AcademicItem.title, AcademicItem.kind, AcademicItem.starts_at, PilotSection.subject)
+        query
         .join(PilotEnrollment, PilotEnrollment.section_id == AcademicItem.section_id)
         .join(PilotSection, PilotSection.id == AcademicItem.section_id)
         .where(AcademicItem.id == item_id, PilotEnrollment.user_id == user_id,
                AcademicItem.kind.in_(ASSESSMENTS | {"tema"}), published_item(),
-               AcademicItem.deleted != true())
+               AcademicItem.deleted != true(), non_admissions_section(AcademicItem.section_id)
+               if classroom_only else true())
     ).one_or_none()
     if not item:
         return "Ese tema o asignación no está disponible en tus cursos."
@@ -291,12 +348,15 @@ def contextual_reply(db: Session, user_id: int, item_id: int) -> str:
 
 
 
-def assistant_reply(db: Session, linked_user_id: int, option: str) -> str:
+def assistant_reply(db: Session, linked_user_id: int, option: str, classroom_only=False) -> str:
     if option in {"ayuda", "estado"}:
         reply = "Escribe 1 (Pendientes), 2 (Plazos), 3 (Tutor) o 4 (Avisos). Si necesitas ayuda adicional, contacta a coordinación desde el portal."
     elif option == "tutor":
         lines = []
-        for section in db.scalars(student_sections(db, linked_user_id)):
+        query = student_sections(db, linked_user_id)
+        if classroom_only:
+            query = query.where(non_admissions_section(PilotSection.id))
+        for section in db.scalars(query):
             if db.get(MilCourse, section.id):
                 teachers = db.scalars(select(User.name).join(MilTutor, MilTutor.tutor_id == User.id)
                     .where(MilTutor.section_id == section.id, MilTutor.student_id == linked_user_id,
@@ -308,7 +368,8 @@ def assistant_reply(db: Session, linked_user_id: int, option: str) -> str:
         reply = "\n".join(lines) or "Todavía no tienes un tutor asignado. Contacta a coordinación desde el portal."
     elif option == "avisos":
         titles = db.scalars(
-            select(AcademicNotice.title).where(AcademicNotice.recipient_id == linked_user_id)
+            select(AcademicNotice.title).where(AcademicNotice.recipient_id == linked_user_id,
+                non_admissions_section(AcademicNotice.section_id) if classroom_only else true())
             .order_by(AcademicNotice.created_at.desc(), AcademicNotice.id.desc()).limit(5)
         ).all()
         reply = "\n".join(titles) or "No tienes avisos recientes."
@@ -321,6 +382,7 @@ def assistant_reply(db: Session, linked_user_id: int, option: str) -> str:
             .join(PilotEnrollment, PilotEnrollment.section_id == PilotSection.id)
             .where(PilotEnrollment.user_id == linked_user_id, published_item(), AcademicItem.deleted != true(),
                    AcademicItem.kind.in_(ASSESSMENTS), AcademicItem.starts_at >= int(time()),
+                   non_admissions_section(AcademicItem.section_id) if classroom_only else true(),
                    ~select(AcademicSubmission.item_id).where(
                        AcademicSubmission.item_id == AcademicItem.id,
                        AcademicSubmission.user_id == linked_user_id,
@@ -343,7 +405,10 @@ def assistant_reply(db: Session, linked_user_id: int, option: str) -> str:
 
 @router.get("/me/notices", response_model=list[NoticeView])
 def my_notices(request: Request, user: User = Depends(require_student), db: Session = Depends(db_session)):
-    if is_native_account(db, request.app.state.admissions, user.id):
+    store = request.app.state.admissions
+    cloud = request.app.state.whatsapp_cloud
+    if is_native_account(db, store, user.id) and not (
+            cloud and cloud.registered_only and "estudiante" in academic_roles_for(db, user, store)):
         return []
     return list(db.scalars(select(PilotNotice).where(PilotNotice.user_id == user.id)
                            .order_by(PilotNotice.id.desc()).limit(50)))
@@ -356,15 +421,17 @@ def notices(db: Session = Depends(db_session)):
 
 @router.post("/reminders/run", dependencies=[*mutating, Depends(require_staff)])
 def run_reminders(request: Request, db: Session = Depends(db_session)):
-    return process_reminders(db, request.app.state.whatsapp_cloud)
+    return process_reminders(db, request.app.state.whatsapp_cloud, request.app.state.admissions)
 
 
-def process_reminders(db: Session, cloud):
+def process_reminders(db: Session, cloud, admissions=None):
     if cloud:
         from .whatsapp_cloud import dispatch
 
         cloud.require_active()
-        return {"queued": enqueue_reminders(db), "sent": dispatch(db, cloud), "mode": "cloud"}
+        if not cloud.reminders_available:
+            raise HTTPException(409, "Configura una plantilla de WhatsApp aprobada para enviar recordatorios.")
+        return {"queued": enqueue_reminders(db, cloud.registered_only), "sent": dispatch(db, cloud, admissions), "mode": "cloud"}
     return {"queued": enqueue_reminders(db), "sent": simulate_dispatch(db), "mode": "simulation"}
 
 

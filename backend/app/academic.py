@@ -8,7 +8,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, HttpUrl, SecretStr
-from sqlalchemy import case, delete, func, select, true
+from sqlalchemy import Float, case, cast, delete, func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -317,14 +317,89 @@ def overview(user: User = user_dep, db: Session = db_dep):
     metrics["published" if teacher else "classes"] = db.scalar(
         items.where(published_item() if teacher else AcademicItem.kind == "clase")
     )
-    upcoming = db.execute(select(
-        AcademicItem.id, AcademicItem.kind, AcademicItem.title, AcademicItem.starts_at,
-        PilotSection.subject, PilotSection.section,
-    ).join(PilotSection, PilotSection.id == AcademicItem.section_id).where(
-        *filters, AcademicItem.starts_at >= int(time()),
-        AcademicItem.kind.in_(ASSESSMENTS | {"clase"}),
+    overview_items = select(
+        AcademicItem.id, AcademicItem.section_id, AcademicItem.kind, AcademicItem.title,
+        AcademicItem.starts_at, PilotSection.subject, PilotSection.section,
+    ).join(PilotSection, PilotSection.id == AcademicItem.section_id).where(*filters)
+    now = int(time())
+    upcoming = db.execute(overview_items.where(
+        AcademicItem.starts_at >= now, AcademicItem.kind.in_(ASSESSMENTS | {"clase"}),
     ).order_by(AcademicItem.starts_at, AcademicItem.id).limit(4))
-    return {"metrics": metrics, "upcoming": [dict(row._mapping) for row in upcoming]}
+    result = {"metrics": metrics, "upcoming": [dict(row._mapping) for row in upcoming]}
+    if not teacher:
+        def own_record(model):
+            return select(model.item_id).where(
+                model.item_id == AcademicItem.id, model.user_id == user.id,
+            )
+        pending = db.execute(overview_items.where(
+            AcademicItem.kind.in_(ASSESSMENTS), ~own_record(AcademicSubmission).exists(),
+            ~own_record(AcademicGrade).exists(),
+            ~own_record(MilEvidence).where(MilEvidence.status != "RECHAZADA").exists(),
+        ).order_by(
+            case((AcademicItem.starts_at >= now, 0), (AcademicItem.starts_at.is_not(None), 1), else_=2),
+            case((AcademicItem.starts_at < now, -AcademicItem.starts_at), else_=AcademicItem.starts_at),
+            AcademicItem.id,
+        ).limit(6))
+        result["pending"] = [dict(row._mapping) for row in pending]
+    return result
+
+
+@router.get("/student-home")
+def student_home(user: User = user_dep, db: Session = db_dep):
+    if "estudiante" not in academic_user_roles(db, user.id):
+        raise HTTPException(403, "Este tablero corresponde al estudiante.")
+    scope = section_scope(["estudiante"], user.id)
+    enrolled_courses = db.execute(
+        select(PilotSection, AcademicCover.approved_url)
+        .outerjoin(AcademicCover, AcademicCover.section_id == PilotSection.id)
+        .where(PilotSection.id.in_(scope))
+        .order_by(PilotSection.subject, PilotSection.section, PilotSection.id)
+    ).all()
+    active_items = [AcademicItem.section_id.in_(scope), AcademicItem.deleted != true(),
+                    published_item(), AcademicItem.kind.in_(ASSESSMENTS)]
+    grade_rows = db.execute(
+        select(AcademicItem.section_id, func.avg(cast(AcademicGrade.score, Float)).label("mean"))
+        .select_from(AcademicItem).join(AcademicGrade, AcademicGrade.item_id == AcademicItem.id)
+        .where(*active_items, AcademicGrade.user_id == user.id).group_by(AcademicItem.section_id)
+    ).all()
+    scores = {section_id: round(float(mean), 1) for section_id, mean in grade_rows}
+    courses = [{**fields(course, "id", "subject", "section", "term"), "cover": cover,
+                "average": scores.get(course.id)} for course, cover in enrolled_courses]
+
+    def has_record(model, *extra):
+        return select(model.item_id).where(model.item_id == AcademicItem.id, model.user_id == user.id, *extra).exists()
+
+    completed = has_record(AcademicSubmission) | has_record(AcademicGrade) | has_record(MilEvidence, MilEvidence.status != "RECHAZADA")
+    status = case((completed, "entregada"),
+                  (AcademicItem.starts_at < int(time()), "atrasada"), else_="pendiente")
+    assignments = select(AcademicItem.id, AcademicItem.title, AcademicItem.kind, AcademicItem.starts_at,
+                         AcademicItem.section_id, status.label("status")).where(*active_items).subquery()
+    counts = db.execute(select(assignments.c.section_id, assignments.c.status, func.count().label("total"))
+                        .group_by(assignments.c.section_id, assignments.c.status)).all()
+    rows = db.execute(select(assignments).order_by(
+        case((assignments.c.status == "pendiente", 0), (assignments.c.status == "atrasada", 1), else_=2),
+        case((assignments.c.starts_at.is_(None), 1), else_=0),
+        case((assignments.c.status == "pendiente", assignments.c.starts_at), else_=-assignments.c.starts_at),
+        assignments.c.id.desc(),
+    ).limit(250)).all()
+    notices = db.execute(
+        select(AcademicNotice.id, AcademicNotice.title, AcademicNotice.body, AcademicNotice.created_at,
+               AcademicNotice.section_id, User.name.label("sender"))
+        .join(User, User.id == AcademicNotice.sender_id)
+        .where(AcademicNotice.recipient_id == user.id, AcademicNotice.section_id.in_(scope),
+               AcademicNotice.source.in_(["profesor", "administrador"]))
+        .order_by(AcademicNotice.created_at.desc(), AcademicNotice.id.desc()).limit(12)
+    ).all()
+    teachers = db.execute(
+        select(User.id, User.name, TeachingAssignment.section_id)
+        .join(TeachingAssignment, TeachingAssignment.user_id == User.id)
+        .where(TeachingAssignment.section_id.in_(scope), User.active == true())
+        .order_by(User.name, TeachingAssignment.section_id)
+    ).all()
+    return {"courses": courses, **{
+        key: [dict(row._mapping) for row in result]
+        for key, result in (("assignments", rows), ("counts", counts), ("notices", notices), ("teachers", teachers))
+    }}
 
 
 def mil22_course_view(db, identifier):
@@ -465,6 +540,26 @@ def list_items(section_id: int, user: User = user_dep, db: Session = db_dep):
             for item, has_file, native in db.execute(query)]
 
 
+@router.get("/sections/{section_id}/grade-summary")
+def section_grade_summary(section_id: int, user: User = user_dep, db: Session = db_dep):
+    course_access(db, user, section_id)
+    staff = can_teach(db, user, section_id)
+    items = select(AcademicItem.id).where(
+        AcademicItem.section_id == section_id, AcademicItem.deleted != true(),
+        AcademicItem.kind.in_(ASSESSMENTS),
+    )
+    if not staff:
+        items = items.where(published_item())
+        query = select(AcademicGrade.item_id, AcademicGrade.score).where(
+            AcademicGrade.item_id.in_(items), AcademicGrade.user_id == user.id,
+        )
+        return [{"item_id": row.item_id, "score": row.score} for row in db.execute(query)]
+    query = select(AcademicGrade.item_id, func.count().label("graded_count")).where(
+        AcademicGrade.item_id.in_(items),
+    ).group_by(AcademicGrade.item_id)
+    return [dict(row._mapping) for row in db.execute(query)]
+
+
 def apply_item(db, item, data):
     if data.parent_id:
         parent = db.get(AcademicItem, data.parent_id)
@@ -556,6 +651,12 @@ def comment(item_id: int, data: CommentInput, user: User = user_dep, db: Session
                               body=data.body, created_at=now))
     save(db)
     return fields(row, "id", "body", "created_at")
+
+
+@router.get("/notification-channels")
+def notification_channels():
+    enabled = environ.get("ACADEMIC_EMAIL_ENABLED") == "true"
+    return {"email": environ.get("ACADEMIC_EMAIL_MODE", "simulation") if enabled else None}
 
 
 @router.get("/inbox")

@@ -4,9 +4,10 @@ import { apiRequest } from "../services/apiClient.js";
 
 const endpoint = "/notifications/email";
 
-export function AcademicEmail({ sections, onProcessed }) {
+export function AcademicEmail({ sections }) {
   const { locale, t } = usePortalLanguage();
   const [mode, setMode] = useState(null);
+  const [academicSections, setAcademicSections] = useState([]);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
@@ -14,12 +15,21 @@ export function AcademicEmail({ sections, onProcessed }) {
   useEffect(() => {
     let active = true;
     apiRequest(endpoint + "/settings")
-      .then(({ mode }) => { if (active) setMode(mode); })
+      .then(async ({ mode }) => {
+        if (!active) return;
+        setMode(mode);
+        if (sections == null) {
+          const rows = await apiRequest("/academic/sections");
+          if (active) setAcademicSections(rows);
+        }
+      })
       .catch((error) => {
         if (active && error.status !== 404) setError(error.message);
       });
     return () => { active = false; };
-  }, []);
+  }, [sections]);
+
+  const availableSections = sections ?? academicSections;
 
   async function act(action) {
     setError("");
@@ -58,16 +68,11 @@ export function AcademicEmail({ sections, onProcessed }) {
   }
 
   async function processQueue() {
-    const { email, whatsapp } = await apiRequest(endpoint + "/run-all", { method: "POST" });
-    const { reminders, processed } = email;
-    if (whatsapp) await onProcessed();
-    const whatsappSummary = whatsapp?.expired
-      ? " WhatsApp: ventana de prueba vencida."
-      : whatsapp ? ` WhatsApp procesados: ${whatsapp.sent}.` : "";
+    const { reminders, processed } = await apiRequest(endpoint + "/run", { method: "POST" });
     setFeedback(
       `Recordatorios nuevos: ${reminders}. Simulados: ${processed.simulado ?? 0}. ` +
       `Aceptados por SMTP: ${processed.aceptado_smtp ?? 0}. ` +
-      `Sin confirmación: ${processed.sin_confirmacion ?? 0}. Cancelados: ${processed.cancelado ?? 0}.${whatsappSummary}`
+      `Sin confirmación: ${processed.sin_confirmacion ?? 0}. Cancelados: ${processed.cancelado ?? 0}.`
     );
   }
 
@@ -76,6 +81,7 @@ export function AcademicEmail({ sections, onProcessed }) {
     <section className="card" aria-labelledby="academic-email-heading">
       <h3 id="academic-email-heading">{t("Notificaciones por correo")}</h3>
       {mode === "simulation" && <p>{t("Modo de prueba. Los correos se registran como simulados.")}</p>}
+      {mode === "smtp" && <p>{t("Correo SMTP configurado. Aceptado por SMTP no significa entregado en la bandeja.")}</p>}
       {error && <p role="alert">{error}</p>}
       {feedback && <p role="status">{feedback}</p>}
       {mode && (
@@ -84,7 +90,7 @@ export function AcademicEmail({ sections, onProcessed }) {
             <label className="field">{t("Materia y paralelo")}
               <select name="section_id" required defaultValue="">
                 <option value="" disabled>{t("Selecciona un paralelo")}</option>
-                {sections.map((section) => (
+                {availableSections.map((section) => (
                   <option key={section.id} value={section.id}>
                     {section.subject} · {section.section} · {section.term}
                   </option>
@@ -100,12 +106,15 @@ export function AcademicEmail({ sections, onProcessed }) {
             </label>
             <label className="field">{t("Asunto")}<input name="title" maxLength={140} required /></label>
             <label className="field">{t("Mensaje")}<textarea name="message" maxLength={2000} required /></label>
-            <button type="submit" className="button button-primary" disabled={!sections.length}>
+            <button type="submit" className="button button-primary" disabled={!availableSections.length}>
               {t("Encolar correo")}
             </button>
           </form>
-          <button type="button" className="button button-light" onClick={() => act(processQueue)}>
-            {t("Procesar recordatorios de ambos canales")}
+          <button type="button" className="button button-light" onClick={() => {
+            if (mode === "smtp" && !window.confirm(t("¿Procesar ahora los correos pendientes?"))) return;
+            act(processQueue);
+          }}>
+            {t("Procesar cola de correo")}
           </button>
         </fieldset>
       )}

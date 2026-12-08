@@ -6,6 +6,7 @@ from time import sleep
 
 from sqlalchemy.orm import Session
 
+from .admissions_core import AdmissionsStore
 from .db import database_engine
 from .whatsapp_cloud import CloudSettings, dispatch
 from .whatsapp_pilot import enqueue_reminders, simulate_dispatch
@@ -21,16 +22,21 @@ def main():
         parser.error("Activa WHATSAPP_PILOT_ENABLED en la configuración del piloto.")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     cloud = CloudSettings.from_env()
+    if cloud and not cloud.template:
+        parser.error("Configura una plantilla de WhatsApp aprobada para enviar recordatorios.")
     engine = database_engine()
+    admissions = None
     try:
+        if cloud:
+            admissions = AdmissionsStore.from_environment()
         while True:
             if cloud and not cloud.active():
                 logger.info("Cloud API fuera de la ventana del piloto.")
                 break
             try:
                 with Session(engine) as db:
-                    queued = enqueue_reminders(db)
-                    sent = dispatch(db, cloud) if cloud else simulate_dispatch(db)
+                    queued = enqueue_reminders(db, bool(cloud and cloud.registered_only))
+                    sent = dispatch(db, cloud, admissions) if cloud else simulate_dispatch(db)
                 if queued or sent or not args.watch:
                     logger.info("Nuevos avisos: %d. Procesados por el transporte: %d.", queued, sent)
             except Exception:
@@ -44,6 +50,8 @@ def main():
         return
     finally:
         engine.dispose()
+        if admissions is not None:
+            admissions.close()
 
 
 if __name__ == "__main__":

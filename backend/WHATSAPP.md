@@ -58,9 +58,10 @@ probar desde el portal sin vincular un número cuando el módulo está habilitad
 
 Para vincular tu propio número durante el piloto Cloud, define también
 `WHATSAPP_BUSINESS_NUMBER` en formato internacional: es el número visible del
-emisor institucional, no su `WHATSAPP_PHONE_ID`. Escribe tu número
-internacional autorizado en el portal, pulsa **Vincular WhatsApp** y abre
-el enlace para enviar el mensaje preparado desde ese mismo número. El código
+emisor institucional, no su `WHATSAPP_PHONE_ID`. En el piloto sin base
+nativa, escribe el número internacional autorizado. En el portal nativo, Nora
+usa el número registrado y muestra solo el final. Pulsa **Vincular WhatsApp**
+y abre el enlace para enviar el mensaje preparado desde ese mismo número. El código
 vence en 10 minutos y solo se procesa a través del webhook firmado de Meta.
 Vuelve al portal y pulsa **Comprobar vínculo**. El portal muestra solo los últimos
 cuatro dígitos. Un número nuevo no activa recordatorios por defecto; el estudiante
@@ -79,9 +80,16 @@ Rutas adicionales de estudiante alojadas bajo `/api/v1/whatsapp/pilot`:
 `POST /me/assistant` (consulta con una opción validada). El webhook de Meta
 sigue en `/api/v1/whatsapp/webhook`. Aplica `alembic upgrade head` antes de arrancar.
 Los nombres de tablas con prefijo de piloto se conservan por compatibilidad.
-La vinculación permanece limitada a la lista autorizada y a 30 días; pasar del
-piloto a todos los estudiantes requiere un despliegue y revisión de privacidad,
-soporte y configuración de Meta, no quitar estas protecciones del piloto.
+El alcance `WHATSAPP_CLOUD_SCOPE=pilot` conserva la lista de prueba y 30 días.
+Para una instancia aprobada y ya probada, `WHATSAPP_CLOUD_SCOPE=registered`
+requiere la conexión nativa `MIL22_NATIVE_DATABASE_URL` y el número institucional
+`WHATSAPP_BUSINESS_NUMBER`. El único número de estudiante elegible es el de
+`USUARIOS.TELEFONO` para la identidad activa vinculada. El estudiante confirma
+posesión desde WhatsApp y acepta los recordatorios por separado. Si se cambia
+el teléfono en el registro, el vínculo anterior deja de servir. Este alcance
+no conecta grupos; se limita a conversaciones individuales y recordatorios de
+entregas de aula. Nota: un despliegue piloto no se convierte a producción
+cambiando esta variable en la demo; usa una base y configuración independientes.
 
 En los detalles de un tema o asignación, **Consultar con NORA** abre el chat
 institucional con el comando `NORA <id>` ya escrito, sin enviarlo. El comando

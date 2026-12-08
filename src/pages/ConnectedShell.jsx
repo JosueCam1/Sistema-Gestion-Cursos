@@ -8,6 +8,7 @@ import { GlobalSearchDialog } from "../components/floating/GlobalSearchDialog.js
 import { ConnectedProfile, ProfileAvatar } from "./ConnectedProfile.jsx";
 import { cx } from "../components/ui.jsx";
 import { Screen, Section, SidePanel } from "../components/board/BoardPrimitives.jsx";
+import { StudentHome } from "./StudentHome.jsx";
 import { ConnectedOverview } from "./ConnectedOverview.jsx";
 import { AcademicWorkspace } from "./AcademicWorkspace.jsx";
 import { ConnectedPrograms } from "./coordinator/ConnectedPrograms.jsx";
@@ -35,7 +36,7 @@ const links = {
     ["envio", "Enviar avisos", Send],
   ],
   estudiante: [
-    ["inicio", "Mi avance", LayoutDashboard], ["cursos", "Mis cursos", BookOpen],
+    ["inicio", "Inicio", LayoutDashboard], ["cursos", "Mis cursos", BookOpen],
     ["tareas", "Mis entregas", ClipboardList], ["calendario", "Plazos", CalendarDays],
     ["avisos", "Avisos", Bell], ["canales", "WhatsApp", MessageCircle],
   ],
@@ -70,6 +71,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
   const { locale, t } = usePortalLanguage();
   const available = Object.keys(links).filter((role) => profile.roles.includes(role));
   const [page, setPage] = useState("inicio");
+  const [courseEntry, setCourseEntry] = useState(null);
   const [mobileNav, setMobileNav] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [noraContext, setNoraContext] = useState(null);
@@ -93,6 +95,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
   const defaultPage = hasAcademic || nativeEnabled === null ? "inicio" : "admisiones";
   const allowedPage = menu.some(([id]) => id === page) || page === "perfil" ? page : defaultPage;
   const title = t(menu.find(([id]) => id === allowedPage)?.[1] ?? (allowedPage === "inicio" ? "Resumen" : "Mi perfil"));
+  const studentHome = hasAcademic && role === "estudiante" && allowedPage === "inicio";
   const roleLabel = role === "estudiante" && nativeEnabled && !hasAcademic ? "Postulante" : titles[role];
   const initials = profile.name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
   const canManage = role === "administrador";
@@ -143,6 +146,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
 
   function navigate(next, context = null) {
     setNoraContext(next === "canales" ? context : null);
+    setCourseEntry(next === "cursos" ? context : null);
     setPage(next);
     setMobileNav(false);
     setSearchOpen(false);
@@ -198,8 +202,10 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
       </header>
       <main id="main-content" className="main-content" tabIndex={-1} ref={mainHeading}>
         {error && <p role="alert">{error}</p>}
-        <Screen title={title} subtitle={t(allowedPage === "inicio" ? intro[role] : subtitles[allowedPage])}
-          aside={<SidePanel title={t("Mi cuenta")} subtitle={t(roleLabel)}>
+        <Screen title={studentHome ? `${t("Hola")}, ${profile.name}!` : title}
+          subtitle={studentHome ? t("Tu espacio académico") : t(allowedPage === "inicio" ? intro[role] : subtitles[allowedPage])}
+          className={studentHome ? "student-home-screen" : allowedPage === "cursos" ? "course-screen" : ""}
+          aside={!studentHome && allowedPage !== "cursos" && <SidePanel title={t("Mi cuenta")} subtitle={t(roleLabel)}>
             <div className="connected-board-pad connected-account">
               <div className="connected-account-identity"><ProfileAvatar profile={profile} initials={initials} />
                 <div><strong>{profile.name}</strong><p>{profile.email}</p></div></div>
@@ -208,6 +214,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
             </div>
           </SidePanel>}>
           {nativeEnabled === null && allowedPage === "inicio" ? <PortalLoading metrics /> :
+          studentHome ? <StudentHome key={profile.id} profile={profile} onNavigate={navigate} onSessionExpired={onSessionExpired} /> :
           allowedPage === "inicio" ? <ConnectedOverview key={role} role={role} showSourceProgress={!nativeEnabled}
             onNavigate={navigate} onSessionExpired={onSessionExpired} /> :
           allowedPage === "perfil" ? <ConnectedProfile key={profile.id} profile={profile} initials={initials}
@@ -216,7 +223,8 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
           allowedPage === "programas" ? <div className="connected-board-pad"><ConnectedPrograms onSessionExpired={onSessionExpired} /></div> :
           allowedPage === "admisiones" ? <div className="connected-board-pad"><NativeAdmissions onSessionExpired={onSessionExpired} /></div> :
           allowedPage === "canales" ? <div className="connected-board-pad"><WhatsAppPilot staff={canManage} nativeAdmission={nativeEnabled} contextItemId={noraContext} onSessionExpired={onSessionExpired} /></div> :
-          <div className="connected-board-pad"><AcademicWorkspace key={role}
+          <div className="connected-board-pad"><AcademicWorkspace key={courseEntry ? `${role}-course-${courseEntry.section_id}-${courseEntry.id ?? courseEntry.panel}` : role}
+            courseEntry={courseEntry}
             profile={{ ...profile, roles: [role], native_admissions: nativeEnabled }} activePage={allowedPage}
             noraChat={noraChat} onOpenNora={openNora}
             onSessionExpired={onSessionExpired} /></div>}
