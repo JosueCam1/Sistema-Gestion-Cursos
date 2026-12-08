@@ -1,3 +1,4 @@
+import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useState } from 'react';
 import { ArrowRight, Download, FileBarChart2, FileText, MessageCircle, Plus, UserRound, Users } from 'lucide-react';
 import { Screen, Section, SidePanel, DataTable, Status, Toggle } from '../../components/board/BoardPrimitives.jsx';
@@ -144,7 +145,7 @@ export function ApplicantsReferencePage({ filters, actions }) {
           ))}
         </div>
         <div className="reference-filter-fields">
-          <label>
+          <LabelInput>
             Programa
             <select
               value={filters.filterProgram}
@@ -156,8 +157,8 @@ export function ApplicantsReferencePage({ filters, actions }) {
               <option>Educación</option>
               <option>Finanzas</option>
             </select>
-          </label>
-          <label>
+          </LabelInput>
+          <LabelInput>
             Tutor
             <select defaultValue="Todos">
               <option>Todos</option>
@@ -165,7 +166,7 @@ export function ApplicantsReferencePage({ filters, actions }) {
               <option>C. Vega</option>
               <option>R. León</option>
             </select>
-          </label>
+          </LabelInput>
         </div>
       </Section>
       <Section

@@ -1,3 +1,4 @@
+import { LabelInput } from "../components/ui/LabelInput.jsx";
 import { usePortalLanguage } from "../services/portalLanguage.jsx";
 import { useEffect, useState } from "react";
 import { apiRequest } from "../services/apiClient.js";
@@ -87,7 +88,7 @@ export function AcademicEmail({ sections }) {
       {mode && (
         <fieldset disabled={busy} className="whatsapp-pilot-tools">
           <form className="whatsapp-pilot-tools" onSubmit={publish}>
-            <label className="field">{t("Materia y paralelo")}
+            <LabelInput className="field">{t("Materia y paralelo")}
               <select name="section_id" required defaultValue="">
                 <option value="" disabled>{t("Selecciona un paralelo")}</option>
                 {availableSections.map((section) => (
@@ -96,16 +97,16 @@ export function AcademicEmail({ sections }) {
                   </option>
                 ))}
               </select>
-            </label>
-            <label className="field">{t("Tipo de aviso")}
+            </LabelInput>
+            <LabelInput className="field">{t("Tipo de aviso")}
               <select name="category">
                 <option value="Asignación">{t("Asignación")}</option>
                 <option value="Anuncio">{t("Anuncio")}</option>
                 <option value="Aviso académico">{t("Aviso académico")}</option>
               </select>
-            </label>
-            <label className="field">{t("Asunto")}<input name="title" maxLength={140} required /></label>
-            <label className="field">{t("Mensaje")}<textarea name="message" maxLength={2000} required /></label>
+            </LabelInput>
+            <LabelInput className="field">{t("Asunto")}<input name="title" maxLength={140} required /></LabelInput>
+            <LabelInput className="field">{t("Mensaje")}<textarea name="message" maxLength={2000} required /></LabelInput>
             <button type="submit" className="button button-primary" disabled={!availableSections.length}>
               {t("Encolar correo")}
             </button>

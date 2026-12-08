@@ -98,3 +98,11 @@ en los paralelos del remitente verificado. No pone datos personales ni el
 contenido de la actividad en el enlace. En simulación o sin un número vinculado
 y habilitado, el atajo ofrece la consulta dentro del portal. El enlace
 `wa.me` usa la experiencia oficial de WhatsApp para teléfono o WhatsApp Web.
+
+## Ensayo con un solo destinatario
+
+En una instancia de prueba en modo `registered`, configura `WHATSAPP_TEST_RECIPIENT`
+como el número internacional autorizado, distinto del remitente institucional.
+El receptor y la vinculación quedan limitados a ese número; se sigue exigiendo un
+estudiante activo y la verificación del número registrado. No añadas números reales
+al repositorio. Deja la variable vacía para el modo habitual de estudiantes registrados.

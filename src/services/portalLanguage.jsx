@@ -1,6 +1,9 @@
 import { createContext, useContext, useMemo } from "react";
 
 const en = {
+  "Consultas rápidas del portal (sin IA)": "Quick portal lookups (no AI)",
+  "Extractos · IA no disponible": "Course excerpts · AI unavailable",
+  "Escribe tu propia pregunta…": "Write your own question…",
   "Confirmaciones recientes": "Recent confirmations",
   "Cerrar confirmación": "Dismiss confirmation",
   "Elegir archivo": "Choose file",

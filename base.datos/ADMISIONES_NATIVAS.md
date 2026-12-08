@@ -61,14 +61,16 @@ revisa la política de retención antes de recibir documentos reales.
 ## Notificaciones y operaciones pendientes de producción
 
 Las operaciones crean avisos pendientes y registros de auditoría/trazabilidad.
-`python -m app.admissions_notices` **simula** la entrega. Añade
-`--queue-deadlines` para encolar recordatorios del curso a 15, 10, 5, 3 y 1 días.
-`--send` usa SMTP solo si se configura `ACADEMIC_EMAIL_MODE=smtp` y existe
-`ACADEMIC_SMTP_TEST_RECIPIENTS` con destinatarios autorizados. El texto es
-genérico. Si el resultado queda incierto, no se reenvía automáticamente.
-Ejecuta un solo trabajador y programa su frecuencia fuera de la API.
-La bandeja nativa no se envía por WhatsApp: ese canal conserva su piloto y
-responde bajo demanda con datos del postulante verificado, sin leer adjuntos.
+El trabajador unificado `python -m app.email_worker` procesa el correo académico
+y, con `ACADEMIC_EMAIL_NATIVE_ENABLED=true`, el de admisiones. Se recomienda
+primero configurar solo destinatarios de prueba. También se puede ejecutar
+`python -m app.admissions_notices --queue-deadlines` para encolar recordatorios
+del curso a 15, 10, 5, 3 y 1 días y simular el envío. La opción `--send` usa la
+configuración SMTP explícita de la [guía de notificaciones](../NOTIFICACIONES.md).
+El correo de admisiones incluye un texto genérico; el resultado incierto no se
+reintenta automáticamente. No programes dos trabajadores para la misma cola.
+La bandeja nativa no se reenvía por WhatsApp. Nora responde bajo demanda a
+cuentas activas con el teléfono registrado y vinculado, sin leer adjuntos.
 Las alarmas de riesgo de este módulo se crean desde el equipo académico.
 
 El módulo no concede permisos a usuarios sin vínculo, ni deja usar rutas

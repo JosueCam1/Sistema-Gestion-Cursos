@@ -1,3 +1,4 @@
+import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useMemo, useState } from "react";
 import { Check, Plus } from "lucide-react";
 import { Screen, Section, SidePanel, Status, Toggle } from "../../components/board/BoardPrimitives.jsx";
@@ -36,8 +37,8 @@ export function ApplicantCoursesPage({ notify, actions }) {
     <Screen className="reference-applicant-courses" title="Mis cursos preparatorios" subtitle="Maestría en Ingeniería de Software · 2026-II" aside={
       <SidePanel title="Inscripción" subtitle="Programa y curso">
         <Section marker="A" title="Inscribirme">
-          <label className="reference-board-field">Programa de maestría<input value="Ing. de Software" readOnly /></label>
-          <label className="reference-board-field applicant-course-enroll-field">Curso preparatorio asignado<select value={enrollCourse} onChange={(event) => setEnrollCourse(event.target.value)}>{choices.length ? choices.map((name) => <option key={name}>{name}</option>) : <option value="">No hay cursos disponibles</option>}</select></label>
+          <LabelInput className="reference-board-field">Programa de maestría<input value="Ing. de Software" readOnly /></LabelInput>
+          <LabelInput className="reference-board-field applicant-course-enroll-field">Curso preparatorio asignado<select value={enrollCourse} onChange={(event) => setEnrollCourse(event.target.value)}>{choices.length ? choices.map((name) => <option key={name}>{name}</option>) : <option value="">No hay cursos disponibles</option>}</select></LabelInput>
           <button type="button" className="reference-board-primary-action applicant-enroll-button" onClick={enroll}><Plus size={16} /> Inscribirme a otro curso</button>
         </Section>
         <Section marker="B" title="Requisitos de aprobación">

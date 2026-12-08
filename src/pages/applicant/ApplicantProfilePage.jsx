@@ -1,3 +1,4 @@
+import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import * as shared from "./shared.jsx";
 import { Check, Eye, FileCheck2, LockKeyhole, ShieldCheck } from "lucide-react";
 import { Section, SidePanel } from "../../components/board/BoardPrimitives.jsx";
@@ -28,30 +29,30 @@ export function ApplicantProfilePage({ notify, showForm, profile, onProfileChang
             <Pill tone="success" dot>Perfil 85%</Pill>
           </div>
           <div className="reference-profile-fields">
-            <label className="reference-board-field">
+            <LabelInput className="reference-board-field">
               Nombres
               <input value={profile.firstName} onChange={update("firstName")} />
-            </label>
-            <label className="reference-board-field">
+            </LabelInput>
+            <LabelInput className="reference-board-field">
               Apellidos
               <input value={profile.lastName} onChange={update("lastName")} />
-            </label>
-            <label className="reference-board-field">
+            </LabelInput>
+            <LabelInput className="reference-board-field">
               Correo electrónico
               <input type="email" value={profile.email} onChange={update("email")} />
-            </label>
-            <label className="reference-board-field">
+            </LabelInput>
+            <LabelInput className="reference-board-field">
               Teléfono
               <input type="tel" value={profile.phone} onChange={update("phone")} />
-            </label>
-            <label className="reference-board-field">
+            </LabelInput>
+            <LabelInput className="reference-board-field">
               Documento de identidad
               <input value={profile.identity} onChange={update("identity")} />
-            </label>
-            <label className="reference-board-field">
+            </LabelInput>
+            <LabelInput className="reference-board-field">
               Programa
               <input value={profile.program} readOnly />
-            </label>
+            </LabelInput>
           </div>
           <button
             type="button"

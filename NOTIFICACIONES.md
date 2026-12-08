@@ -1,21 +1,51 @@
+# Nora y correo académico
 
-# Correo académico
+## Prueba local
 
-El panel de coordinación del piloto permite encolar asignaciones, anuncios y avisos académicos por materia y paralelo. El worker también encola recordatorios de las actividades registradas cuando se alcanza la fecha de aviso. Usa el correo de las cuentas activas con rol de estudiante y matrícula en el paralelo.
+Usa una base ficticia y ejecuta las migraciones del portal. La configuración de
+demostración es `WHATSAPP_MODE=simulation` y `ACADEMIC_EMAIL_MODE=simulation`.
+Con estos modos no se contacta a Meta ni a un servidor de correo.
 
-## Demostración en Windows
+- Como estudiante, **WhatsApp** muestra el estado de vínculo y permite consultar
+  Nora directamente en el portal. En modo nativo, el número se obtiene de
+  `USUARIOS.TELEFONO` de la base de mil22-m; el portal solo muestra los últimos
+  cuatro dígitos. En simulación no se valida la posesión de un número real.
+- Como profesor, **Enviar avisos** publica en la bandeja del portal. Si se ha
+  habilitado el correo, la casilla de correo agrega una copia a la cola para los
+  estudiantes activos seleccionados.
+- Como administrador, **Canales → Notificaciones por correo** permite encolar
+  un aviso para un paralelo o procesar la cola. La acción de correo no ejecuta
+  el canal de WhatsApp. Para mostrar Canales, compila el frontend con
+  `VITE_USE_BACKEND=true` y `VITE_WHATSAPP_PILOT=true`.
 
-Con las dependencias del [README](README.md) instaladas, ejecuta desde la raíz:
+## Activación de WhatsApp Business
 
-```powershell
-.\demo-notifications.ps1 -Port 8010 -Python "$PWD\backend\.venv\Scripts\python.exe"
-```
+1. En [Meta para desarrolladores](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started/)
+   configura el número institucional de WhatsApp Business y su aplicación.
+2. Instala el backend en una URL pública HTTPS. Registra el webhook
+   `/api/v1/whatsapp/webhook`, suscribe el campo `messages` y configura el
+   token de verificación y el secreto de firma en el servidor. No pegues
+   tokens en el repositorio, en el frontend ni en el chat.
+3. Usa [la guía del piloto](backend/WHATSAPP.md) y `backend/.env.whatsapp.example`.
+   Empieza con la lista autorizada para el piloto. En el alcance registrado, el
+   chat de respuesta funciona sin plantilla; antes de activar recordatorios
+   configura una plantilla de utilidad activa y su idioma.
+4. Verifica primero con una cuenta de prueba: verificar número, solicitar
+   pendientes, activar avisos y comprobar entrega desde el webhook. El chat
+   individual usa el número institucional para todos; no requiere un emisor
+   distinto por estudiante. **BAJA** desactiva recordatorios.
+5. Para el alcance de estudiantes registrados, usa
+   `WHATSAPP_CLOUD_SCOPE=registered` solo después de la prueba y con la base de
+   mil22-m conectada. Confirma los permisos y costos del emisor antes de iniciar
+   el trabajador de recordatorios: `python -m app.whatsapp_worker --watch`.
 
-Abre http://127.0.0.1:8010 con `coordinacion-wa@example.com` y la clave de demostración `Solo-Demo-2026!`. Abre el piloto de WhatsApp y, en **Notificaciones por correo**, elige **Metodología A**, publica un anuncio y pulsa **Procesar recordatorios de ambos canales**. La primera ejecución crea dos recordatorios de correo, uno por cada paralelo ficticio, y procesa el anuncio para el estudiante de Metodología A. La misma acción genera un recordatorio de WhatsApp para la cuenta con consentimiento en ese canal. La API de la demo se puede revisar en http://127.0.0.1:8010/api/v1/docs.
+No se incorpora a Nora a grupos existentes ni se automatizan grupos docentes
+en esta entrega. Se conservan los enlaces ya disponibles; la organización por
+carrera, asignatura y sede queda para más adelante.
 
-## Envío por SMTP
+## Activación del correo institucional
 
-Migra con `python -m alembic upgrade head` y configura el entorno privado del backend:
+En la configuración privada del backend y del trabajador:
 
 ```dotenv
 ACADEMIC_EMAIL_ENABLED=true
@@ -26,17 +56,24 @@ ACADEMIC_SMTP_TLS=implicit
 ACADEMIC_SMTP_FROM=avisos@example.com
 ACADEMIC_SMTP_USER=avisos@example.com
 ACADEMIC_SMTP_PASSWORD=
-# Para una primera prueba, limita los destinatarios SMTP:
 ACADEMIC_SMTP_TEST_RECIPIENTS=destinatario-de-prueba@example.com
+# Actívalo solo si esta instancia tiene la base nativa de admisiones:
+ACADEMIC_EMAIL_NATIVE_ENABLED=false
 ```
 
-Para STARTTLS elige `ACADEMIC_SMTP_TLS=starttls` y el puerto indicado por el proveedor. Inicia `python -m app.email_worker` desde `backend/` usando la misma base y configuración que el servidor. El worker revisa la cola cada 30 segundos. Un correo aceptado por SMTP aún puede rebotar o quedar en spam. Si el resultado de la solicitud es incierto, el aviso queda en revisión y se evita duplicar el envío. Una interrupción del proceso después de reclamar un aviso también requiere revisar su estado antes de reintentar.
+El remitente y las credenciales deben pertenecer al proveedor que autorizó el
+envío. Si el proveedor exige STARTTLS, usa `ACADEMIC_SMTP_TLS=starttls` y el
+puerto que indique. El correo usa conexiones autenticadas y TLS. Los
+destinatarios salen del registro de cuentas y de sus matrículas, no de un campo
+de correo escrito por quien publica el aviso.
 
-La pantalla de envío se encuentra en el panel del piloto de WhatsApp. Los endpoints de correo y el worker tienen configuración propia. Los anuncios y las asignaciones se publican desde el formulario del piloto. Los recordatorios automáticos leen las actividades del esquema provisional del piloto.
+Para procesar avisos automáticamente, ejecuta `python -m app.email_worker` desde
+`backend/`. Usa primero una lista autorizada de destinatarios de prueba.
+Solo tras autorizar el alcance real, quita esa lista y configura
+`ACADEMIC_SMTP_ALLOW_ALL_RECIPIENTS=true`. Una aceptación SMTP confirma que el
+servidor aceptó el mensaje, no que llegó a la bandeja. Los resultados inciertos
+se revisan antes de reenviar para no duplicar mensajes.
 
-
-## Activación de WhatsApp de NORA
-
-En WhatsApp Manager se solicitó la revisión de la plantilla de utilidad **recordatorio_entrega** en español de Ecuador. Espera a que aparezca activa antes de habilitar envíos. Sus dos variables posicionales son el nombre de la actividad y la fecha de entrega. En el backend usa `WHATSAPP_TEMPLATE=recordatorio_entrega` y `WHATSAPP_LANGUAGE=es_EC`. Sigue [la guía de WhatsApp](backend/WHATSAPP.md) para configurar el secreto de Meta, credenciales del emisor, la ventana de 30 días, destinatarios de prueba y el webhook HTTPS.
-
-Para ejecución automática, mantén `python -m app.whatsapp_worker --watch` y `python -m app.email_worker` junto al servidor. Ambos consultan las actividades del mismo esquema provisional y deduplican por estudiante y por canal. Los envíos reales a estudiantes requieren conectar el esquema académico definitivo y administrar sus preferencias. El piloto sigue limitado a destinatarios autorizados en WhatsApp.
+Para las notificaciones de admisiones se necesita instalar también
+`base.datos/portal_adjuntos.sql`. Mantén separados los modos y bases de demo,
+prueba y operación. No actives trabajos reales sobre las bases de demostración.

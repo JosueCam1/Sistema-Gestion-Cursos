@@ -1,3 +1,4 @@
+import { LabelInput } from "../components/ui/LabelInput.jsx";
 import { Check, ShieldCheck } from "lucide-react";
 import { Avatar } from "../components/ui.jsx";
 import { Section, SidePanel } from "../components/board/BoardPrimitives.jsx";
@@ -25,22 +26,22 @@ export function AccountProfilePage({ roleName, profile, onProfileChange, notify 
             </div>
           </div>
           <div className="reference-profile-fields">
-            <label className="reference-board-field">
+            <LabelInput className="reference-board-field">
               Nombres
               <input value={profile.firstName} onChange={update("firstName")} />
-            </label>
-            <label className="reference-board-field">
+            </LabelInput>
+            <LabelInput className="reference-board-field">
               Apellidos
               <input value={profile.lastName} onChange={update("lastName")} />
-            </label>
-            <label className="reference-board-field">
+            </LabelInput>
+            <LabelInput className="reference-board-field">
               Correo electrónico
               <input type="email" value={profile.email} onChange={update("email")} />
-            </label>
-            <label className="reference-board-field">
+            </LabelInput>
+            <LabelInput className="reference-board-field">
               Teléfono
               <input type="tel" value={profile.phone} onChange={update("phone")} />
-            </label>
+            </LabelInput>
           </div>
           <button
             type="button"

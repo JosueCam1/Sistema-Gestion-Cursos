@@ -1,3 +1,4 @@
+import { LabelInput } from "../components/ui/LabelInput.jsx";
 import { usePortalLanguage } from "../services/portalLanguage.jsx";
 import { NoraConversation } from "../components/ui/NoraConversation.jsx";
 import { AcademicEmail } from "./AcademicEmail.jsx";
@@ -44,7 +45,7 @@ function Notices({ notices, onDelivery }) {
   );
 }
 
-export function WhatsAppPilot({ staff, contextItemId, onSessionExpired, nativeAdmission }) {
+export function WhatsAppPilot({ staff, contextItemId, onSessionExpired, nativeAdmission, onNavigate }) {
   const { locale, t } = usePortalLanguage();
   const [mode, setMode] = useState(null);
   const [sections, setSections] = useState([]);
@@ -164,6 +165,7 @@ export function WhatsAppPilot({ staff, contextItemId, onSessionExpired, nativeAd
         <p>{t("Los recordatorios necesitan una plantilla aprobada en Meta.")}</p>}
       {error && <p role="alert">{error}</p>}
       {feedback && <p role="status">{t(feedback)}</p>}
+      {!staff && <NoraConversation key={contextItemId ?? "nora-chat"} itemId={contextItemId} onSessionExpired={onSessionExpired} onNavigate={onNavigate} />}
       <fieldset className="whatsapp-pilot-tools" disabled={busy || !mode}>
         {staff ? (
           <button type="button" className="button button-primary" disabled={mode?.reminders_available === false} onClick={() => {
@@ -186,10 +188,10 @@ export function WhatsAppPilot({ staff, contextItemId, onSessionExpired, nativeAd
                 : <p>{t("No encontramos un número de WhatsApp válido en tu registro. Pide a administración que lo actualice.")}</p>)}
               {mode?.link_available && account && (!account.source_phone_required || account.registered_last_digits) &&
                 <form className="academic-form" onSubmit={bind}>
-                {!account.source_phone_required && <label className="field"><span>{t("Tu número con código de país")}</span>
+                {!account.source_phone_required && <LabelInput className="field"><span>{t("Tu número con código de país")}</span>
                   <input name="number" type="tel" autoComplete="tel" placeholder="+593991234567"
                     pattern="\+[1-9][0-9]{7,14}" maxLength={16} required />
-                </label>}
+                </LabelInput>}
                 <button type="submit" className="button button-primary">{t(account.linked && !account.source_phone_required ? "Vincular otro número" : "Vincular WhatsApp")}</button>
               </form>}
               {link && <div className="whatsapp-pilot-actions">
@@ -220,9 +222,8 @@ export function WhatsAppPilot({ staff, contextItemId, onSessionExpired, nativeAd
                 }}>{t("Desvincular WhatsApp")}</button></div>
               </>}
             </section>
-            <NoraConversation key={contextItemId ?? "nora-chat"} itemId={contextItemId} onSessionExpired={onSessionExpired} />
-            <section className="card" aria-label={t("Asistente académico")}>
-              <h3>{t("Asistente académico")}</h3>
+            <details className="card">
+              <summary>{t("Consultas rápidas del portal (sin IA)")}</summary>
               <p>{t("Consulta aquí tus datos del portal, incluso sin vincular WhatsApp.")}</p>
               <div className="whatsapp-pilot-actions">
                 {Object.entries({ pendientes: "Pendientes", plazos: "Plazos", tutor: "Tutor", avisos: "Avisos", ayuda: "Ayuda", ...(nativeAdmission && { estado: "Estado de inscripción" }) }).map(([option, label]) => (
@@ -232,7 +233,7 @@ export function WhatsAppPilot({ staff, contextItemId, onSessionExpired, nativeAd
                 ))}
               </div>
               {reply && <p className="whatsapp-pilot-reply" role="status">{reply}</p>}
-            </section>
+            </details>
           </>
         )}
         <section className="card" aria-label={t("Grupos por materia")}>
@@ -243,11 +244,11 @@ export function WhatsAppPilot({ staff, contextItemId, onSessionExpired, nativeAd
                 <li key={section.id ?? JSON.stringify([section.subject, section.section, section.term])}>
                   <strong>{section.subject} · Paralelo {section.section} · {section.term}</strong>
                   {staff ? (
-                    <form className="whatsapp-pilot-actions" onSubmit={(event) => saveInvite(event, section.id)}>
-                      <label className="field">
+                    <form className="whatsapp-pilot-actions wa-invite-fields" onSubmit={(event) => saveInvite(event, section.id)}>
+                      <LabelInput className="field">
                         <span>{t("Enlace de invitación")}</span>
                         <input name="url" type="url" defaultValue={section.invite_url ?? ""} maxLength={255} required />
-                      </label>
+                      </LabelInput>
                       <button className="button button-light" type="submit">{t("Guardar enlace")}</button>
                     </form>
                   ) : section.invite_url ? (

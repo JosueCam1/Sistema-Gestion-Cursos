@@ -1,3 +1,4 @@
+import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useState } from "react";
 import { Check, ShieldCheck } from "lucide-react";
 import { Screen, Section, SidePanel, Toggle, Status } from "../../components/board/BoardPrimitives.jsx";
@@ -13,10 +14,10 @@ export function AdminSettingsPage({ notify }) {
     <Section marker="C" title="Integraciones">{[["API académica", "Operativa"], ["Correo institucional", "Operativo"], ["Almacenamiento", "Conectado"], ["Base de datos", "Protegida"]].map(([name, state]) => <div className="admin-service-row" key={name}><span>{name}</span><Status tone="success">{state}</Status></div>)}</Section>
   </SidePanel>}>
     <Section marker="1" title="Parámetros generales" hint="Configuración del portal"><div className="admin-settings-grid">
-      <label className="reference-board-field">Nombre del portal<input value={values.portal} onChange={(event) => update("portal", event.target.value)}/></label>
-      <label className="reference-board-field">Correo de soporte<input type="email" value={values.support} onChange={(event) => update("support", event.target.value)}/></label>
-      <label className="reference-board-field">Tiempo de sesión (minutos)<input type="number" min="5" value={values.session} onChange={(event) => update("session", event.target.value)}/></label>
-      <label className="reference-board-field">Tamaño máximo de archivo (MB)<input type="number" min="1" value={values.fileSize} onChange={(event) => update("fileSize", event.target.value)}/></label>
+      <LabelInput className="reference-board-field">Nombre del portal<input value={values.portal} onChange={(event) => update("portal", event.target.value)}/></LabelInput>
+      <LabelInput className="reference-board-field">Correo de soporte<input type="email" value={values.support} onChange={(event) => update("support", event.target.value)}/></LabelInput>
+      <LabelInput className="reference-board-field">Tiempo de sesión (minutos)<input type="number" min="5" value={values.session} onChange={(event) => update("session", event.target.value)}/></LabelInput>
+      <LabelInput className="reference-board-field">Tamaño máximo de archivo (MB)<input type="number" min="1" value={values.fileSize} onChange={(event) => update("fileSize", event.target.value)}/></LabelInput>
     </div><button type="button" className="reference-board-primary-action" onClick={() => notify("Parámetros guardados en esta demostración local.")}><Check size={16}/> Guardar parámetros</button></Section>
     <Section marker="2" title="Perfiles de acceso" hint="Permisos por rol"><div className="admin-role-grid">{[["Administrador", "Control de usuarios y configuración"], ["Coordinador", "Gestión académica y reportes"], ["Tutor", "Seguimiento de postulantes asignados"], ["Postulante", "Cursos, evidencias y plazos propios"]].map(([role, detail]) => <article key={role}><ShieldCheck size={18}/><strong>{role}</strong><span>{detail}</span></article>)}</div></Section>
   </Screen>;

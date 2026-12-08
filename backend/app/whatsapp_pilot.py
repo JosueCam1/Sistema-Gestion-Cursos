@@ -295,13 +295,15 @@ def assistant(
 class NoraQuestion(BaseModel):
     question: str = Field(min_length=1, max_length=750)
     item_id: int | None = Field(default=None, ge=1, le=2147483647)
+    context_item_id: int | None = Field(default=None, ge=1, le=2147483647)
+    previous_question: str | None = Field(default=None, max_length=750)
 
 
 @router.post("/me/question", dependencies=mutating)
 def natural_question(data: NoraQuestion, request: Request, user: User = Depends(require_student),
                      db: Session = Depends(db_session)):
     from .nora_chat import answer
-    return answer(db, request.app.state.admissions, user.id, data.question, data.item_id)
+    return answer(db, request.app.state.admissions, user.id, data.question, data.item_id, data.context_item_id, data.previous_question)
 
 
 def nora_reply(db, admissions, user_id, option, item_id=None):

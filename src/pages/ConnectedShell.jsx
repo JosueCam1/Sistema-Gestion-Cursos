@@ -1,3 +1,4 @@
+import { SearchTrigger } from "../components/ui/Search.jsx";
 import { usePortalLanguage } from "../services/portalLanguage.jsx";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -192,9 +193,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
         <button type="button" className="mobile-menu icon-button" aria-label={t("Abrir menú")} aria-controls="portal-navigation" aria-expanded={mobileNav} ref={menuTrigger}
           onClick={() => setMobileNav(true)}><Menu size={20} /></button>
         <div className="top-actions">
-          <button type="button" className="global-search" onClick={() => setSearchOpen(true)}>
-            <Search size={16} /><span>{t("Buscar secciones del portal")}</span><kbd>Ctrl K</kbd>
-          </button>
+          <SearchTrigger label={t("Buscar secciones del portal")} onClick={() => setSearchOpen(true)} />
           <button type="button" className="icon-button" aria-label={t("Ver avisos")}
             onClick={() => navigate(hasAcademic ? "avisos" : "admisiones")}><Bell size={18} /></button>
           <span className="reference-convocation">{t(roleLabel)}</span>
@@ -222,7 +221,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
             onSessionExpired={onSessionExpired} /> :
           allowedPage === "programas" ? <div className="connected-board-pad"><ConnectedPrograms onSessionExpired={onSessionExpired} /></div> :
           allowedPage === "admisiones" ? <div className="connected-board-pad"><NativeAdmissions onSessionExpired={onSessionExpired} /></div> :
-          allowedPage === "canales" ? <div className="connected-board-pad"><WhatsAppPilot staff={canManage} nativeAdmission={nativeEnabled} contextItemId={noraContext} onSessionExpired={onSessionExpired} /></div> :
+          allowedPage === "canales" ? <div className="connected-board-pad"><WhatsAppPilot staff={canManage} nativeAdmission={nativeEnabled} contextItemId={noraContext} onSessionExpired={onSessionExpired} onNavigate={navigate} /></div> :
           <div className="connected-board-pad"><AcademicWorkspace key={courseEntry ? `${role}-course-${courseEntry.section_id}-${courseEntry.id ?? courseEntry.panel}` : role}
             courseEntry={courseEntry}
             profile={{ ...profile, roles: [role], native_admissions: nativeEnabled }} activePage={allowedPage}

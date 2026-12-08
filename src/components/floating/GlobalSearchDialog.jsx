@@ -1,6 +1,7 @@
 import { usePortalLanguage } from "../../services/portalLanguage.jsx";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, Search, X } from "lucide-react";
+import { Search } from "../ui/Search.jsx";
+import { ArrowRight, X } from "lucide-react";
 import { ActionDialogSkeleton } from "./ActionDialogSkeleton.jsx";
 
 const normalize = (value) => value.trim().toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
@@ -48,7 +49,7 @@ export function GlobalSearchDialog({ open, items, onClose, onNavigate, connected
 
   return (
     <dialog ref={ref} className="floating-search-dialog" aria-label={t("Buscar en el portal")} onClose={onClose} onClick={(event) => { if (event.target === ref.current) onClose(); }} onKeyDown={handleKeyDown}>
-      <div className="floating-search-input"><Search size={18} /><input value={query} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }} placeholder={placeholder} aria-label={placeholder} /><kbd>Esc</kbd><button type="button" className="floating-icon-button" aria-label={t("Cerrar búsqueda")} onClick={onClose}><X size={16} /></button></div>
+      <div className="floating-search-input"><Search alwaysOpen value={query} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }} placeholder={placeholder} label={placeholder} /><kbd>Esc</kbd><button type="button" className="floating-icon-button" aria-label={t("Cerrar búsqueda")} onClick={onClose}><X size={16} /></button></div>
       <nav className="floating-search-categories" aria-label={t("Filtrar resultados")}>{categories.map((item) => <button type="button" key={item} className={category === item ? "active" : ""} aria-pressed={category === item} onClick={() => { setCategory(item); setActiveIndex(0); }}>{t(item)}</button>)}</nav>
       <div className="floating-search-results" aria-live="polite">{loading ? <ActionDialogSkeleton rows={3} /> : groups.length ? groups.map((group) => <section key={group.name}><h2>{t(group.name)}</h2>{group.items.map((item) => {
         const index = results.indexOf(item);

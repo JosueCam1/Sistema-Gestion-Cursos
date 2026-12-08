@@ -1,3 +1,4 @@
+import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useState } from 'react';
 import { ArrowRight, Download, FileBarChart2, FileText, MessageCircle, Plus, UserRound, Users } from 'lucide-react';
 import { Screen, Section, SidePanel, DataTable, Status, Toggle } from '../../components/board/BoardPrimitives.jsx';
@@ -17,7 +18,7 @@ export function ReportsReferencePage({ actions }) {
       aside={
         <SidePanel title="Filtros del reporte" subtitle="Antes de generar">
           <Section marker="A" title="Alcance">
-            <label className="reference-board-field">
+            <LabelInput className="reference-board-field">
               Programa
               <select>
                 <option>Todos</option>
@@ -25,24 +26,24 @@ export function ReportsReferencePage({ actions }) {
                 <option>Software</option>
                 <option>Educación</option>
               </select>
-            </label>
-            <label className="reference-board-field">
+            </LabelInput>
+            <LabelInput className="reference-board-field">
               Tutor
               <select>
                 <option>Todos</option>
                 <option>M. Torres</option>
                 <option>C. Vega</option>
               </select>
-            </label>
+            </LabelInput>
             <div className="reference-date-fields">
-              <label className="reference-board-field">
+              <LabelInput className="reference-board-field">
                 Desde
                 <input type="date" defaultValue="2026-10-01" />
-              </label>
-              <label className="reference-board-field">
+              </LabelInput>
+              <LabelInput className="reference-board-field">
                 Hasta
                 <input type="date" defaultValue="2026-11-19" />
-              </label>
+              </LabelInput>
             </div>
             <button
               className="reference-board-primary-action"

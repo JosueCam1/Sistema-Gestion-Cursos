@@ -1,3 +1,4 @@
+import { LabelInput } from "../components/ui/LabelInput.jsx";
 import { useCallback, useEffect, useState } from "react";
 import { BookOpen, ClipboardCheck, FileText, History, ListChecks, Settings, UserRound, Users } from "lucide-react";
 import { apiBaseUrl, apiRequest } from "../services/apiClient.js";
@@ -209,18 +210,18 @@ function Pill({ value }) {
 
 function OptionSelect({ name, label, options, defaultValue, disabled = false, required = true }) {
   const { say } = useAdmissionsLabels();
-  return <label className="field"><span>{label}</span>
+  return <LabelInput className="field"><span>{label}</span>
     <select name={name} defaultValue={defaultValue ?? ""} required={required} disabled={disabled}>
       <option value="">{say("Selecciona una opción")}</option>
       {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
     </select>
-  </label>;
+  </LabelInput>;
 }
 
 function Field({ name, label, value, type = "text", required = true, limit, ...props }) {
-  return <label className="field"><span>{label}</span>{type === "textarea" ?
+  return <LabelInput className="field"><span>{label}</span>{type === "textarea" ?
     <textarea name={name} defaultValue={value ?? ""} required={required} maxLength={limit} rows={3} {...props} /> :
-    <input name={name} defaultValue={value ?? ""} type={type} required={required} maxLength={limit} {...props} />}</label>;
+    <input name={name} defaultValue={value ?? ""} type={type} required={required} maxLength={limit} {...props} />}</LabelInput>;
 }
 
 function PDFForm({ label, busy, onSend, children, onFileChange }) {
@@ -269,13 +270,13 @@ function ManageCatalog({ definition, rows, options, busy, perform }) {
   const item = rows.find(row => String(row[definition.id]) === selected);
   return <section className="card adm-card">
     <Heading title={say(definition.label)} />
-    <label className="field"><span>{say("Registro para editar")}</span>
+    <LabelInput className="field"><span>{say("Registro para editar")}</span>
       <select value={selected} onChange={event => setSelected(event.target.value)}>
         <option value="">{say("Crear un registro")}</option>
         {rows.map(row => <option key={row[definition.id]} value={row[definition.id]}>
           {row[definition.title]} · #{row[definition.id]}</option>)}
       </select>
-    </label>
+    </LabelInput>
     <form key={selected} className="adm-form" onSubmit={async event => {
       const form = event.currentTarget, values = formData(event);
       const body = Object.fromEntries(definition.fields.map(([name, , kind]) => [
@@ -465,12 +466,12 @@ function Evidence({ data, applicant, busy, perform, upload }) {
       onSend={(file, values) => upload("/me/evidence", file, {
         enrollment_id: registration, activity_id: values.get("activity_id"), kind: values.get("kind"),
       })}>
-      <label className="field"><span>{say("Inscripción")}</span>
+      <LabelInput className="field"><span>{say("Inscripción")}</span>
         <select required value={registration} disabled={busy} onChange={event => setRegistration(event.target.value)}>
           <option value="">{say("Selecciona una opción")}</option>
           {own.map(row => <option key={row.ID_INSCRIPCION} value={row.ID_INSCRIPCION}>{row.NOMBRE_CURSO ?? "#" + row.ID_CURSO}</option>)}
         </select>
-      </label>
+      </LabelInput>
       <OptionSelect name="activity_id" label={say("Actividad")} options={activities.map(row => [row.ID_ACTIVIDAD, row.TITULO])}
         disabled={!activities.length || busy} />
       <OptionSelect name="kind" label={say("Tipo de entrega")} options={["CERTIFICADO_PDF","PROYECTO"].map(x => [x, human(x)])}
@@ -504,12 +505,12 @@ function EvidenceReview({ row, busy, perform }) {
       grade: status !== "APROBADA" || grade === "" ? null : Number(grade),
     }));
   }}>
-    {!onlyGrade && <label className="field"><span>{say("Estado de revisión")}</span>
+    {!onlyGrade && <LabelInput className="field"><span>{say("Estado de revisión")}</span>
       <select name="status" value={status} required onChange={event => setStatus(event.target.value)}>
         <option value="">{say("Selecciona una opción")}</option>
         {evidenceStates.map(value => <option key={value} value={value}>{human(value)}</option>)}
       </select>
-    </label>}
+    </LabelInput>}
     {status === "APROBADA" && <Field name="grade" label={say("Calificación sobre 100")} type="number"
       min={0} max={100} step=".01" required={onlyGrade} />}
     <Field name="notes" label={say("Observaciones")} value={row.OBSERVACIONES} type="textarea" limit={2000} required={false} />

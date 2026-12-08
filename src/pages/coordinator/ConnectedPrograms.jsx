@@ -1,3 +1,4 @@
+import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { usePortalLanguage } from "../../services/portalLanguage.jsx";
 import { useEffect, useState } from "react";
 import { portalApi } from "../../services/portalApi.js";
@@ -81,9 +82,9 @@ export function ConnectedPrograms({ onSessionExpired }) {
         </div>
         <form className="card auth-form" onSubmit={save}>
           <h3>{t("Nuevo programa")}</h3>
-          <label className="field"><span>{t("Código")}</span><input name="code" maxLength={32} placeholder="Ej. M-DATOS" required /></label>
-          <label className="field"><span>{t("Nombre")}</span><input name="name" maxLength={160} required /></label>
-          <label className="field"><span>{t("Descripción")}</span><textarea name="description" maxLength={1000} rows={4} /></label>
+          <LabelInput className="field"><span>{t("Código")}</span><input name="code" maxLength={32} placeholder="Ej. M-DATOS" required /></LabelInput>
+          <LabelInput className="field"><span>{t("Nombre")}</span><input name="name" maxLength={160} required /></LabelInput>
+          <LabelInput className="field"><span>{t("Descripción")}</span><textarea name="description" maxLength={1000} rows={4} /></LabelInput>
           {saveError && <p role="alert">{saveError}</p>}
           {notice && <p role="status">{notice}</p>}
           <button className="button button-primary" type="submit" disabled={saving}>{saving ? t("Guardando…") : t("Guardar programa")}</button>

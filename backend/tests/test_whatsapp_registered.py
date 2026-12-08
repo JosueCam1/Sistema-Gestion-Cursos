@@ -210,6 +210,13 @@ def test_conversational_nora_across_web_and_verified_whatsapp(registered, monkey
     endpoint = PILOT + "/me/question"
     result = client.post(endpoint, json={"question":"Explícame el alcance del proyecto"}).json()
     assert result["mode"] == "ai" and [row["id"] for row in result["sources"]] == [topic]
+    followup = client.post(endpoint, json={"question": "Dame otro ejemplo con una biblioteca",
+                                             "context_item_id": topic}).json()
+    assert followup["mode"] == "ai" and [row["id"] for row in followup["sources"]] == [topic]
+    for blocked_context in (private, draft):
+        refused = client.post(endpoint, json={"question": "Dame un ejemplo con una biblioteca",
+                                               "context_item_id": blocked_context}).json()
+        assert all(row["id"] != blocked_context for row in refused["sources"])
     for blocked in (private, draft):
         denied = client.post(endpoint, json={"question":"Explícame el alcance", "item_id":blocked}).json()
         assert not denied["sources"]
@@ -217,12 +224,136 @@ def test_conversational_nora_across_web_and_verified_whatsapp(registered, monkey
     assert result["mode"] == "records" and result["sources"][0]["id"] == task
     assert "15:00" in result["reply"]
     missing = client.post(endpoint, json={"question":"Cuéntame la historia de Napoleón"}).json()
-    assert not missing["sources"] and len(calls) == 1
+    assert not missing["sources"] and len(calls) == 2
     submit(client, "Explícame el alcance del proyecto", event="not-linked")
     assert sent == []
     submit(client, issue(client))
     submit(client, "Explícame el alcance del proyecto", event="free-text")
     submit(client, "Explícame el alcance del proyecto", event="free-text")
-    assert len(sent) == 2 and len(calls) == 2
+    assert len(sent) == 2 and len(calls) == 3
     assert "Fuente: Alcance del proyecto" in sent[-1]["text"]["body"]
     assert "confidencial" not in sent[-1]["text"]["body"]
+
+    # Both channels should acknowledge a courtesy before calling the model.
+    def no_planning(*_args):
+        pytest.fail("A standalone thank-you must not call the planner")
+
+    monkeypatch.setenv("NORA_TOOL_MODE", "true")
+    monkeypatch.setattr("app.nora_tools.model_plan", no_planning)
+    for index, thanks in enumerate(("Gracias", "\u00a1Much\u00edsimas gracias, Nora! \U0001f64c", "Gracias por la explicaci\u00f3n, me sirvi\u00f3")):
+        result = client.post(endpoint, json={"question": thanks}).json()
+        assert result["reply"] == "\u00a1De nada!" and result["sources"] == []
+        submit(client, thanks, event=f"thanks-{index}")
+        assert sent[-1]["text"]["body"] == "\u00a1De nada!"
+
+    monkeypatch.setattr("app.nora_tools.model_plan", lambda *_args: "GUIA")
+    question = "Gracias. \u00bfCu\u00e1l tarea vence ma\u00f1ana?"
+    result = client.post(endpoint, json={"question": question}).json()
+    assert result["mode"] == "records" and result["sources"][0]["id"] == task
+    submit(client, question, event="thanks-with-question")
+    assert "Plan inicial" in sent[-1]["text"]["body"]
+    result = client.post(endpoint, json={"question": "Gracias, \u00bfqui\u00e9n eres?"}).json()
+    assert result["reply"].startswith("Soy Nora")
+
+
+def test_nora_tool_mode_uses_model_and_only_student_visible_rows(registered, monkeypatch):
+    from app import nora_tools
+
+    client, _, _ = registered
+    monkeypatch.setenv("NORA_TOOL_MODE", "true")
+    calls = []
+
+    def choose(question, previous):
+        calls.append((question, previous))
+        return "TAREAS"
+
+    monkeypatch.setattr(nora_tools, "model_plan", choose)
+    enter(client, "admin")
+    courses = [identifier(client.post(ACADEMIC + "/sections", json={
+        "subject": label, "section": "A", "term": "Demo",
+    })) for label in ("Metodos de investigacion", "Curso privado")]
+    people = {row["email"]: row["id"] for row in client.get(ACADEMIC + "/users").json()}
+    assert client.put(f"{ACADEMIC}/sections/{courses[0]}/members/{people['aspirante@example.com']}").status_code == 200
+    for course in courses:
+        assert client.put(f"{ACADEMIC}/sections/{course}/members/{people['tutor@example.com']}").status_code == 200
+    enter(client, "tutor")
+
+    def task(course, title, published=True):
+        data = dict(kind="tarea", title=title, body="Trabaja con tus apuntes.", published=published,
+                    starts_at=f"{day_now() + timedelta(days=1)}T15:00:00-05:00")
+        return identifier(client.post(f"{ACADEMIC}/sections/{course}/items", json=data))
+
+    visible = task(courses[0], "Entrega autorizada")
+    task(courses[0], "Borrador", False)
+    private = task(courses[1], "Entrega privada")
+    enter(client, "aspirante")
+    endpoint = PILOT + "/me/question"
+    question = "Con que me tengo que poner al dia?"
+    data = client.post(endpoint, json={"question": question}).json()
+    assert data["mode"] == "records" and data["lookup"] == "model"
+    assert data["action"]["page"] == "tareas"
+    assert [r["id"] for r in data["sources"]] == [visible]
+    assert calls[-1] == (question, None)
+    data = client.post(endpoint, json={"question": "Y solo las de Metodos de investigacion?",
+                                      "previous_question": question}).json()
+    assert [r["id"] for r in data["sources"]] == [visible]
+    data = client.post(endpoint, json={"question": question, "item_id": private}).json()
+    assert not data["sources"] and "privada" not in data["reply"]
+    monkeypatch.setattr(nora_tools, "model_plan", lambda *_: None)
+    data = client.post(endpoint, json={"question": "me ayudas encontrando mis asignaciones?"}).json()
+    assert data["lookup"] == "portal" and [r["id"] for r in data["sources"]] == [visible]
+
+
+def test_nora_combines_own_grades_and_teachers_even_when_model_picks_only_grades(registered, monkeypatch):
+    from app import nora_tools
+
+    client, _, _ = registered
+    monkeypatch.setenv("NORA_TOOL_MODE", "true")
+    monkeypatch.setattr(nora_tools, "model_plan", lambda *_: "NOTAS")
+    enter(client, "admin")
+    subjects = ["Metodos de investigacion", "Gestion de proyectos", "Seccion ajena"]
+    courses = [identifier(client.post(ACADEMIC + "/sections", json={
+        "subject": label, "section": "A", "term": "Demo",
+    })) for label in subjects]
+    people = {row["email"]: row["id"] for row in client.get(ACADEMIC + "/users").json()}
+    student = people["aspirante@example.com"]
+    for course in courses[:2]:
+        assert client.put(f"{ACADEMIC}/sections/{course}/members/{student}").status_code == 200
+    for course in courses:
+        assert client.put(f"{ACADEMIC}/sections/{course}/members/{people['tutor@example.com']}").status_code == 200
+    enter(client, "tutor")
+    item_id = identifier(client.post(f"{ACADEMIC}/sections/{courses[0]}/items",
+                         json=dict(kind="tarea", title="Borrador", body="Actividad de prueba", published=True)))
+    assert client.put(f"{ACADEMIC}/items/{item_id}/grades/{student}", json={"score":92}).status_code < 300
+    enter(client, "aspirante")
+    endpoint = PILOT + "/me/question"
+    query = "Puedes darme todas las notas de mis materios y los profesores que las imparten"
+    result = client.post(endpoint, json={"question": query}).json()
+    assert "92/100" in result["reply"] and "Docentes:" in result["reply"]
+    assert "Gestion de proyectos" in result["reply"] and "aún no hay notas publicadas" in result["reply"]
+    assert "Seccion ajena" not in result["reply"]
+    direct = client.post(endpoint, json={"question": "que profesores me dan clases?"}).json()
+    assert "Docentes:" in direct["reply"] and "Tus clases programadas" not in direct["reply"] and "92/100" not in direct["reply"]
+    reply = client.post(endpoint, json={"question": "Y solo los de Metodos de investigacion?",
+                        "previous_question": "que profesores me dan clases?"}).json()["reply"]
+    assert "Metodos de investigacion" in reply and "Gestion de proyectos" not in reply
+
+
+def test_registered_test_recipient_limits_linking_and_webhook(registered, monkeypatch):
+    from app.whatsapp_cloud import CloudSettings
+
+    client, source, sent = registered
+    monkeypatch.setenv("WHATSAPP_TEST_RECIPIENT", "+12025550109")
+    with pytest.raises(ValueError, match="WHATSAPP_TEST_RECIPIENT"):
+        CloudSettings.from_env()
+    monkeypatch.setenv("WHATSAPP_TEST_RECIPIENT", "+" + PRIMARY)
+    client.app.state.whatsapp_cloud = CloudSettings.from_env()
+    enter(client, "aspirante")
+    change_number(source, "+" + REPLACEMENT)
+    assert client.post(LINK, json={}).status_code == 422
+    change_number(source, "+" + PRIMARY)
+    code = issue(client)
+    submit(client, code, sender=REPLACEMENT, event="blocked-test-recipient")
+    assert sent == [] and not client.get(LINK).json()["linked"]
+    submit(client, code, sender=PRIMARY, event="allowed-test-recipient")
+    assert len(sent) == 1 and client.get(LINK).json()["linked"]

@@ -1,3 +1,4 @@
+import { LabelInput } from "../components/ui/LabelInput.jsx";
 import { usePortalToast } from "../components/ui/PortalToasts.jsx";
 import { useState } from "react";
 import { Globe2, ShieldCheck } from "lucide-react";
@@ -69,10 +70,10 @@ export function ConnectedProfile({ profile, initials, roles, onProfileChange, on
           : tr("Solo administración puede cambiar tu nombre o tu correo.", "Only an administrator can change your name or email.")}</p>
       {admin ? <form key={profile.name + "\n" + profile.email} className="auth-form profile-form" onSubmit={updateIdentity}>
         <div className="profile-fields">
-          <label className="field"><span>{tr("Nombre completo", "Full name")}</span>
-            <input name="name" defaultValue={profile.name} required maxLength={160} autoComplete="name" /></label>
-          <label className="field"><span>{tr("Correo institucional", "Institutional email")}</span>
-            <input name="email" defaultValue={profile.email} required maxLength={254} type="email" autoComplete="email" /></label>
+          <LabelInput className="field"><span>{tr("Nombre completo", "Full name")}</span>
+            <input name="name" defaultValue={profile.name} required maxLength={160} autoComplete="name" /></LabelInput>
+          <LabelInput className="field"><span>{tr("Correo institucional", "Institutional email")}</span>
+            <input name="email" defaultValue={profile.email} required maxLength={254} type="email" autoComplete="email" /></LabelInput>
         </div>
         <button type="submit" className="button button-primary" disabled={Boolean(waiting)}>
           {tr("Guardar datos de la cuenta", "Save account details")}</button>
@@ -117,11 +118,11 @@ export function ConnectedProfile({ profile, initials, roles, onProfileChange, on
         save("language", () => portalApi.updateProfile({ locale: language }),
           { es: "Idioma guardado.", en: "Language saved." });
       }}>
-        <label className="field"><span><Globe2 size={16} aria-hidden="true" /> {tr("Idioma de la interfaz", "Interface language")}</span>
+        <LabelInput className="field"><span><Globe2 size={16} aria-hidden="true" /> {tr("Idioma de la interfaz", "Interface language")}</span>
           <select value={language} onChange={(event) => setLanguage(event.target.value)}>
             <option value="es" lang="es">Español</option><option value="en" lang="en">English</option>
           </select>
-        </label>
+        </LabelInput>
         <button type="submit" className="button button-primary" disabled={Boolean(waiting) || language === (profile.locale || "es")}>
           {tr("Guardar idioma", "Save language")}</button>
       </form>

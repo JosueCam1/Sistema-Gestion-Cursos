@@ -66,7 +66,10 @@ class CloudSettings:
         if registered and (not business_number or not environ.get("MIL22_NATIVE_DATABASE_URL", "").strip()):
             raise ValueError("El modo registrado requiere WHATSAPP_BUSINESS_NUMBER y MIL22_NATIVE_DATABASE_URL.")
         started = None if registered else datetime.fromisoformat(values["PILOT_START"])
-        allowlist = frozenset() if registered else frozenset(
+        recipient = environ.get("WHATSAPP_TEST_RECIPIENT", "").strip().removeprefix("+")
+        if recipient and (not registered or not PHONE.fullmatch(recipient) or recipient == business_number):
+            raise ValueError("WHATSAPP_TEST_RECIPIENT requiere un destinatario internacional distinto del remitente, en modo registered.")
+        allowlist = frozenset(filter(None, (recipient,))) if registered else frozenset(
             number.strip().removeprefix("+") for number in values["ALLOWLIST"].split(","))
         if ((started is not None and started.tzinfo is None) or not re.fullmatch(r"v[0-9]+\.[0-9]+", values["GRAPH_VERSION"])
                 or not values["PHONE_ID"].isascii() or not values["PHONE_ID"].isdigit()
@@ -201,7 +204,7 @@ def handle_inbound(db: Session, cloud: CloudSettings, message: dict, admissions=
     number = message.get("from")
     message_id = message.get("id")
     if (not isinstance(number, str) or not PHONE.fullmatch(number)
-            or (not cloud.registered_only and number not in cloud.allowlist)
+            or ((not cloud.registered_only or cloud.allowlist) and number not in cloud.allowlist)
             or not isinstance(message_id, str) or not 1 <= len(message_id) <= 255
             or message.get("group_id") or message.get("type") != "text"):
         return

@@ -1,8 +1,11 @@
+import { LabelInput } from "../components/ui/LabelInput.jsx";
+import "./AuthScreen.css";
 import { useState } from "react";
-import { ArrowRight, CheckCircle2, GraduationCap, Info } from "lucide-react";
+import { ArrowRight, CheckCircle2, Info, Mail, LockKeyhole, Eye, EyeOff } from "lucide-react";
 
 export function AuthScreen({ onLogin, notify, connected = false, busy = false, error = "" }) {
   const [view, setView] = useState("login");
+  const [showPassword, setShowPassword] = useState(false);
   const [demoRole, setDemoRole] = useState("coordinador");
   function submit(e) {
     e.preventDefault();
@@ -15,15 +18,10 @@ export function AuthScreen({ onLogin, notify, connected = false, busy = false, e
     }
   }
   return (
-    <main className="auth-shell">
+    <main className="auth-shell melany-auth">
       <section className="auth-visual">
         <div className="brand-lockup">
-          <span className="brand-mark">
-            <GraduationCap size={21} />
-          </span>
-          <span className="brand-name">
-            impulso<span>posgrados</span>
-          </span>
+          <span className="brand-name">UNI <span>| MAESTRÍAS</span></span>
         </div>
         <div className="auth-visual-content">
           <span className="eyebrow">PORTAL ACADÉMICO</span>
@@ -57,7 +55,7 @@ export function AuthScreen({ onLogin, notify, connected = false, busy = false, e
       <section className="auth-form-side">
         <div className="auth-form-card">
           <div className="auth-mobile-brand">
-            <GraduationCap size={21} /> Impulso
+            UNI <span>| MAESTRÍAS</span>
           </div>
           <span className="eyebrow">BIENVENIDO/A</span>
           <h2>
@@ -71,22 +69,30 @@ export function AuthScreen({ onLogin, notify, connected = false, busy = false, e
             {view === "login"
               ? "Ingresa con tu correo institucional para continuar."
               : view === "recover"
-                ? "Te enviaremos instrucciones al correo asociado a tu cuenta."
+                ? connected ? "Te indicamos cómo volver a entrar al portal."
+                            : "Te enviaremos instrucciones al correo asociado a tu cuenta."
                 : "Regístrate para iniciar tu proceso de postulación."}
           </p>
-          <form onSubmit={submit} className="auth-form">
+          {connected && view === "recover" ? (
+            <div className="auth-form">
+              <p>La recuperación automática aún no está habilitada. Pide a coordinación que restablezca tu acceso.</p>
+              <button type="button" className="button button-light button-full"
+                onClick={() => setView("login")}>Volver al inicio de sesión</button>
+            </div>
+          ) : <form onSubmit={submit} className="auth-form">
             {view === "register" && (
-              <label className="field">
+              <LabelInput className="field">
                 <span>Nombre completo</span>
                 <input
                   required
                   autoComplete="name"
                   placeholder="Nombre y apellido"
                 />
-              </label>
+              </LabelInput>
             )}
-            <label className="field">
+            <LabelInput className="field">
               <span>Correo electrónico</span>
+              <div className="auth-input-icon"><Mail size={17} aria-hidden="true" />
               <input
                 required
                 type="email"
@@ -94,14 +100,15 @@ export function AuthScreen({ onLogin, notify, connected = false, busy = false, e
                 maxLength={254}
                 autoComplete={connected ? "username" : "email"}
                 placeholder="nombre@institucion.edu.ec"
-              />
-            </label>
+              /></div>
+            </LabelInput>
             {view !== "recover" && (
-              <label className="field">
+              <LabelInput className="field">
                 <span>Contraseña</span>
+                <div className="auth-input-icon"><LockKeyhole size={17} aria-hidden="true" />
                 <input
                   required
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   name="password"
                   maxLength={256}
                   autoComplete={
@@ -110,13 +117,18 @@ export function AuthScreen({ onLogin, notify, connected = false, busy = false, e
                   placeholder="Ingresa tu contraseña"
                   minLength={connected ? undefined : 8}
                 />
-              </label>
+                <button type="button" className="password-toggle"
+                  onClick={() => setShowPassword(value => !value)}
+                  aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}>
+                  {showPassword ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
+                </button></div>
+              </LabelInput>
             )}
-            {!connected && view === "login" && (
+            {view === "login" && (
               <button
                 className="auth-forgot"
                 type="button"
-                onClick={() => setView("recover")}
+                onClick={() => { setShowPassword(false); setView("recover"); }}
               >
                 ¿Olvidaste tu contraseña?
               </button>
@@ -134,7 +146,7 @@ export function AuthScreen({ onLogin, notify, connected = false, busy = false, e
                   : "Crear cuenta"}{" "}
               <ArrowRight size={16} />
             </button>
-          </form>
+          </form>}
           {connected ? <p className="auth-demo-note"><Info size={14} /> Usa la cuenta que te asignó coordinación.</p> : <>
           <div className="auth-switch">
             {view === "login" ? (
@@ -159,7 +171,7 @@ export function AuthScreen({ onLogin, notify, connected = false, busy = false, e
           </p>
           {view === "login" && (
             <div className="auth-demo-access">
-              <label className="field">
+              <LabelInput className="field">
                 <span>Entrar directamente como</span>
                 <select value={demoRole} onChange={(event) => setDemoRole(event.target.value)}>
                   <option value="coordinador">Coordinador</option>
@@ -167,7 +179,7 @@ export function AuthScreen({ onLogin, notify, connected = false, busy = false, e
                   <option value="postulante">Postulante</option>
                   <option value="administrador">Administrador</option>
                 </select>
-              </label>
+              </LabelInput>
               <button className="button button-light button-full" type="button" onClick={() => onLogin(demoRole)}>
                 Acceder a la demostración
               </button>

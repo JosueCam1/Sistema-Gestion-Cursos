@@ -1,3 +1,5 @@
+import { Search as PortalSearch } from "../../components/ui/Search.jsx";
+import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useMemo, useState } from "react";
 import { Plus, Search, UserRoundCog } from "lucide-react";
 import { users as seedUsers } from "../../data/demoData.js";
@@ -29,7 +31,7 @@ export function AdminUsersPage({ actions }) {
     <Section marker="C" title="Acceso seguro"><p>Asigna a cada integrante solo los permisos que necesita para su trabajo.</p><div className="admin-security-note"><UserRoundCog size={18}/> Revisa el rol antes de guardar cambios.</div></Section>
   </SidePanel>}>
     <Section marker="1" title="Cuentas del sistema" hint={`${visible.length} de ${accounts.length} cuentas`}>
-      <div className="admin-users-toolbar"><label className="admin-search"><Search size={17}/><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar por nombre o correo" aria-label="Buscar usuarios"/></label><select value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)} aria-label="Filtrar por rol"><option value="Todos">Todos los roles</option>{roles.map((role) => <option key={role}>{role}</option>)}</select><select value={stateFilter} onChange={(event) => setStateFilter(event.target.value)} aria-label="Filtrar por estado"><option value="Todos">Todos los estados</option>{["Activo", "Pendiente", "Inactivo"].map((state) => <option key={state}>{state}</option>)}</select><button type="button" className="reference-board-primary-action" onClick={invite}><Plus size={16}/> Invitar usuario</button></div>
+      <div className="admin-users-toolbar"><LabelInput className="admin-search"><Search size={17}/><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar por nombre o correo" aria-label="Buscar usuarios"/></LabelInput><LabelInput>Rol<select value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)} aria-label="Filtrar por rol"><option value="Todos">Todos los roles</option>{roles.map((role) => <option key={role}>{role}</option>)}</select></LabelInput><LabelInput>Estado<select value={stateFilter} onChange={(event) => setStateFilter(event.target.value)} aria-label="Filtrar por estado"><option value="Todos">Todos los estados</option>{["Activo", "Pendiente", "Inactivo"].map((state) => <option key={state}>{state}</option>)}</select></LabelInput><button type="button" className="reference-board-primary-action" onClick={invite}><Plus size={16}/> Invitar usuario</button></div>
       <DataTable className="admin-users-table" caption="Cuentas del sistema" headings={["Usuario", "Rol", "Estado", "Acciones"]} rows={rows}/>
       {!visible.length && <p className="admin-empty-state">No hay cuentas que coincidan con estos filtros.</p>}
     </Section>

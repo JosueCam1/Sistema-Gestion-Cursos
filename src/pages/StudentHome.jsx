@@ -1,3 +1,4 @@
+import { LabelInput } from "../components/ui/LabelInput.jsx";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, Bell, BookOpen, CalendarDays, ClipboardList, GraduationCap, NotebookPen, Users } from "lucide-react";
 import { PortalLoading } from "../components/ui/PortalLoading.jsx";
@@ -90,23 +91,23 @@ export function StudentHome({ profile, onNavigate, onSessionExpired }) {
     {board ? <>
       <details className="student-home-note" open={noteOpen} onToggle={event => setNoteOpen(event.currentTarget.open)}>
         <summary><NotebookPen size={17} aria-hidden="true" /> {t("Nota rápida")}</summary>
-        <label htmlFor="student-note">{t("Solo visible en esta pestaña.")}</label>
+        <LabelInput htmlFor="student-note">{t("Solo visible en esta pestaña.")}
         <textarea id="student-note" value={note} maxLength={800} rows={2} placeholder={t("Escribe una nota…")}
           onChange={event => {
             const value = event.target.value;
             setNote(value);
             try { sessionStorage.setItem(noteKey, value); } catch { /* no persistence available */ }
-          }} />
+          }} /></LabelInput>
       </details>
       <div className="student-home-grid">
         <div className="student-home-column">
           <Panel title={t("Trabajo del curso")} Icon={ClipboardList} id="student-home-work">
             <div className="student-home-filters">
-              <label>{t("Filtrar por curso")}<select value={course} onChange={event => { setCourse(event.target.value); setPage(0); }}>{choices}</select></label>
-              <label>{t("Estado de la entrega")}<select value={status} onChange={event => { setStatus(event.target.value); setPage(0); }}>
+              <LabelInput>{t("Filtrar por curso")}<select value={course} onChange={event => { setCourse(event.target.value); setPage(0); }}>{choices}</select></LabelInput>
+              <LabelInput>{t("Estado de la entrega")}<select value={status} onChange={event => { setStatus(event.target.value); setPage(0); }}>
                 <option value="">{t("Todos los estados")}</option>
                 {states.map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
-              </select></label>
+              </select></LabelInput>
             </div>
             <div className="student-home-counts">
               {states.map(([value, label]) => <button key={value} type="button" data-state={value} aria-pressed={status === value}
@@ -143,8 +144,8 @@ export function StudentHome({ profile, onNavigate, onSessionExpired }) {
             <button type="button" className="student-home-text-link" onClick={() => onNavigate("avisos")}>{t("Ver todos los avisos")} <ArrowUpRight size={13} aria-hidden="true" /></button>
           </Panel>
           <Panel title={t("Personas")} Icon={Users} id="student-home-people">
-            <div className="student-home-filters"><label>{t("Filtrar docentes por curso")}
-              <select value={teacherCourse} onChange={event => setTeacherCourse(event.target.value)}>{choices}</select></label></div>
+            <div className="student-home-filters"><LabelInput>{t("Filtrar docentes por curso")}
+              <select value={teacherCourse} onChange={event => setTeacherCourse(event.target.value)}>{choices}</select></LabelInput></div>
             {teachers.length ? <ul className="student-home-people">{teachers.map(row =>
               <li key={`${row.id}-${row.section_id}`}><span aria-hidden="true">{row.name.split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase()}</span>
                 <div><strong>{row.name}</strong><small>{t("Profesor")} · {courses.get(row.section_id)?.subject}</small></div></li>)}</ul>

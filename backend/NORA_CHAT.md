@@ -35,3 +35,12 @@ siguen funcionando. El webhook tiene una prueba con Meta simulada. Para probar
 el chat real, primero configura un número de prueba de WhatsApp Business,
 un webhook HTTPS y una cuenta de prueba. No autorices alumnos reales ni actives
 envíos en una demo. Nora es ayuda del aula, no una IA general en WhatsApp.
+
+## Consultas con el modelo local
+
+Activa `NORA_TOOL_MODE=true` para que el modelo elija consultas de solo lectura
+a tareas, clases, notas, cursos y avisos. La API valida el código de consulta y solo
+lee información de la cuenta, de cursos inscritos y material publicado. No se ejecutan
+comandos ni consultas SQL escritos por el modelo. El navegador conserva la última
+pregunta mientras el chat esté abierto; no se guarda historial en la base. El modelo
+que ya usa la demo sirve también para clasificar, sin descargar otro.

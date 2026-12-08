@@ -66,4 +66,6 @@ def eligible_number(cloud, registry, number):
         return False
     if registry.native and registry.number != number:
         return False
-    return not cloud or (registry.native if cloud.registered_only else number[1:] in cloud.allowlist)
+    if cloud and cloud.registered_only:
+        return registry.native and (not cloud.allowlist or number[1:] in cloud.allowlist)
+    return not cloud or number[1:] in cloud.allowlist

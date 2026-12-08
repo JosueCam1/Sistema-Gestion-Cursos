@@ -1,3 +1,5 @@
+import { Search } from "../components/ui/Search.jsx";
+import { LabelInput } from "../components/ui/LabelInput.jsx";
 import { usePortalToast } from "../components/ui/PortalToasts.jsx";
 import { PortalLoading } from "../components/ui/PortalLoading.jsx";
 import { PortalFilePicker, materialTypes } from "../components/ui/PortalFilePicker.jsx";
@@ -59,26 +61,26 @@ function Form({ onSave, children, label = "Guardar", disabled = false }) {
 
 function Text({ name, label, value, type = "text", required = true, maxLength, min, max, step, pattern }) {
   const { t } = usePortalLanguage();
-  return <label className="field"><span>{t(label)}</span>
+  return <LabelInput className="field"><span>{t(label)}</span>
     <input name={name} type={type} defaultValue={value ?? ""} required={required} maxLength={maxLength} min={min} max={max} step={step} pattern={pattern} />
-  </label>;
+  </LabelInput>;
 }
 
 function Area({ name, label, value, required = false, maxLength = 16000 }) {
   const { t } = usePortalLanguage();
-  return <label className="field"><span>{t(label)}</span>
+  return <LabelInput className="field"><span>{t(label)}</span>
     <textarea name={name} defaultValue={value ?? ""} required={required} maxLength={maxLength} rows={4} />
-  </label>;
+  </LabelInput>;
 }
 
 function Select({ name, label, options, value, required = true, placeholder }) {
   const { t } = usePortalLanguage();
-  return <label className="field"><span>{t(label)}</span>
+  return <LabelInput className="field"><span>{t(label)}</span>
     <select name={name} defaultValue={value ?? ""} required={required}>
       <option value="">{t(placeholder ?? (required ? "Selecciona una opción" : "Todos / ninguno"))}</option>
       {options.map(([key, text]) => <option key={key} value={key}>{t(text)}</option>)}
     </select>
-  </label>;
+  </LabelInput>;
 }
 
 function ItemEditor({ item, topics, onSave, initialKind = "", onlyKinds, calendarEntry = false }) {
@@ -93,13 +95,13 @@ function ItemEditor({ item, topics, onSave, initialKind = "", onlyKinds, calenda
     published: data.published === "true",
   })}>
     <Text name="title" label="Título" value={item?.title} maxLength={160} />
-    {!item && <label className="field"><span>{t("Categoría")}</span>
+    {!item && <LabelInput className="field"><span>{t("Categoría")}</span>
       <select value={kind} required onChange={event => setKind(event.target.value)}>
         <option value="">{t("Selecciona una opción")}</option>
         {Object.entries(categories).filter(([key]) => !onlyKinds || onlyKinds.includes(key))
           .map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
       </select>
-    </label>}
+    </LabelInput>}
     {kind && kind !== "tema" && <Select name="parent_id" label="Tema principal" required={false}
       placeholder="Sin tema principal" value={item?.parent_id} options={topics.map((topic) => [topic.id, topic.title])} />}
     <Area name="body" label="Contenido o instrucciones" value={item?.body} />
@@ -486,12 +488,12 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, cours
       {error && <p role="alert">{error}</p>}
       {loadingContent && <PortalLoading />}
       <fieldset disabled={busy || loadingContent} aria-busy={loadingContent} hidden={loadingContent} className="academic-fields">
-        {dedicatedCoursePages.includes(page) && <label className="field"><span>{t("Curso y paralelo")}</span>
+        {dedicatedCoursePages.includes(page) && <LabelInput className="field"><span>{t("Curso y paralelo")}</span>
           <select value={section?.id ?? ""} onChange={event => chooseCourse(event.target.value)} disabled={!courseOptions.length}>
             <option value="" disabled={courseOptions.length === 1}>{t("Selecciona un curso")}</option>
             {courseOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
-        </label>}
+        </LabelInput>}
 
         {dedicatedCoursePages.includes(page) && !section &&
           <p className="portal-empty">{t(sections.length ? "Selecciona un paralelo para continuar." : "No hay paralelos disponibles.")}</p>}
@@ -628,10 +630,10 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, cours
             <FilterSelect label="Filtrar por categoría" value={category} onChange={value => changeActivityFilter(setCategory, value)} options={Object.entries(categories)} all="Todas las categorías" />
             {admin && <FilterSelect label="Filtrar por docente" value={teacherFilter} onChange={value => changeActivityFilter(setTeacherFilter, value)}
               options={accounts.filter(account => account.roles.includes("profesor")).map(account => [account.id, account.name])} all="Todos los docentes" />}
-            <label className="field"><span>{t("Desde")}</span><input type="date" value={calendarFrom}
-              max={calendarTo || undefined} onChange={event => changeActivityFilter(setCalendarFrom, event.target.value)} /></label>
-            <label className="field"><span>{t("Hasta")}</span><input type="date" value={calendarTo}
-              min={calendarFrom || undefined} onChange={event => changeActivityFilter(setCalendarTo, event.target.value)} /></label>
+            <LabelInput className="field"><span>{t("Desde")}</span><input type="date" value={calendarFrom}
+              max={calendarTo || undefined} onChange={event => changeActivityFilter(setCalendarFrom, event.target.value)} /></LabelInput>
+            <LabelInput className="field"><span>{t("Hasta")}</span><input type="date" value={calendarTo}
+              min={calendarFrom || undefined} onChange={event => changeActivityFilter(setCalendarTo, event.target.value)} /></LabelInput>
           </div>
           {staff && <ScheduledEditor key={"schedule-" + scheduleCourse} courses={courseOptions}
             suggestedId={scheduleCourse} items={items} onlyKinds={["clase", ...assessmentKinds]}
@@ -662,10 +664,10 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, cours
 
         {page === "avisos" && <>
           <div className="academic-filters academic-filter-grid">
-            <label className="field"><span>{t("Agrupar avisos")}</span><select value={period}
-              onChange={event => setPeriod(event.target.value)}><option value="día">{t("Por día")}</option><option value="semana">{t("Por semana")}</option></select></label>
-            <label className="field"><span>{t(period === "semana" ? "Fecha dentro de la semana" : "Fecha del aviso")}</span>
-              <input type="date" value={from} onChange={event => setFrom(event.target.value)} max={today()} /></label>
+            <LabelInput className="field"><span>{t("Agrupar avisos")}</span><select value={period}
+              onChange={event => setPeriod(event.target.value)}><option value="día">{t("Por día")}</option><option value="semana">{t("Por semana")}</option></select></LabelInput>
+            <LabelInput className="field"><span>{t(period === "semana" ? "Fecha dentro de la semana" : "Fecha del aviso")}</span>
+              <input type="date" value={from} onChange={event => setFrom(event.target.value)} max={today()} /></LabelInput>
             {staff && <FilterSelect label="Origen" value={source} onChange={setSource} options={Object.entries(noticeOrigins)} all="Todos los orígenes" />}
           </div>
           {!Object.keys(groupedNotices).length && <p className="portal-empty">{t("Sin avisos en este período.")}</p>}
@@ -713,8 +715,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, cours
 
         {page === "cuentas" && admin && <>
           <details><summary>{t("Crear cuenta")}</summary><AccountForm onSave={(data) => act(() => request("/users", "POST", data))} /></details>
-          <label className="field"><span>{t("Buscar usuarios por nombre o correo")}</span>
-            <input type="search" value={accountSearch} onChange={(event) => setAccountSearch(event.target.value)} /></label>
+          <div className="field portal-search-area"><span>{t("Buscar usuarios por nombre o correo")}</span><Search label={t("Buscar usuarios por nombre o correo")} value={accountSearch} onChange={(event) => setAccountSearch(event.target.value)} /></div>
           {!accountRows.length && <p className="portal-empty">{t("No hay usuarios que coincidan.")}</p>}
           {accountRows.map((account) => <details key={account.id} className="academic-account-row">
             <summary><strong>{account.name}</strong> · <span>{account.roles.map(t).join(", ")}</span>
@@ -755,12 +756,12 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, cours
 
 function FilterSelect({ label, value, onChange, options, all }) {
   const { t } = usePortalLanguage();
-  return <label className="field"><span>{t(label)}</span>
+  return <LabelInput className="field"><span>{t(label)}</span>
     <select value={value} disabled={!options.length} onChange={event => onChange(event.target.value)}>
       <option value="">{t(all)}</option>
       {options.map(([key, text]) => <option key={key} value={key}>{t(text)}</option>)}
     </select>
-  </label>;
+  </LabelInput>;
 }
 
 function ScheduledEditor({ courses, suggestedId, items, onlyKinds, label, onSave, calendarEntry = false }) {
@@ -789,10 +790,10 @@ function CourseNotice({ members, admin, emailChannel, onSend }) {
   return <Form label={mode === "group" ? "Publicar aviso al grupo" : "Publicar aviso individual"} disabled={disabled}
     onSave={data => onSend({ title: data.title, body: data.body,
       student_id: mode === "student" ? Number(data.student_id) : null, email: data.email === "on" })}>
-    <label className="field"><span>{t("Destinatarios")}</span><select value={mode} onChange={event => setMode(event.target.value)}>
+    <LabelInput className="field"><span>{t("Destinatarios")}</span><select value={mode} onChange={event => setMode(event.target.value)}>
       <option value="group">{t(admin ? "Todo el paralelo: estudiantes y profesores" : "Todos los estudiantes del paralelo")}</option>
       <option value="student">{t("Un estudiante")}</option>
-    </select></label>
+    </select></LabelInput>
     {mode === "student" && <Select name="student_id" label="Estudiante destinatario"
       options={recipients.map(row => [row.id, row.name])} />}
     {disabled && <p className="portal-empty">{t("No hay destinatarios activos para esta opción.")}</p>}
