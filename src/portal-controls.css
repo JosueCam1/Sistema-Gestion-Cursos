@@ -125,7 +125,12 @@ label:has(> input:is([type=checkbox],[type=radio])) > input { margin-inline-end:
 :where(#root) label:not(.lbi) > :is(select, textarea, input:not([type=checkbox],[type=radio],[type=hidden],[type=file],[type=range],[type=search])) {
   max-width: 100%;
 }
-.field.portal-search-area { gap: .75rem; }
+.field.portal-search-area { gap: .75rem; width: 100%; max-width: 27rem; }
+.admin-users-toolbar { align-items: end; }
+.admin-users-toolbar > .admin-user-search { align-self: end; }
+@media (max-width: 700px) {
+  .admin-users-toolbar > .admin-user-search { grid-column: 1 / -1; }
+}
 
 /* Agenda, assignments, calendar and notifications share this same layout.
    Bound the grid on wide screens; wrap by available space, not by role. */

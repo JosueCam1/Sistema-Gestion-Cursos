@@ -715,7 +715,7 @@ export function AcademicWorkspace({ profile, onSessionExpired, activePage, cours
 
         {page === "cuentas" && admin && <>
           <details><summary>{t("Crear cuenta")}</summary><AccountForm onSave={(data) => act(() => request("/users", "POST", data))} /></details>
-          <div className="field portal-search-area"><span>{t("Buscar usuarios por nombre o correo")}</span><Search label={t("Buscar usuarios por nombre o correo")} value={accountSearch} onChange={(event) => setAccountSearch(event.target.value)} /></div>
+          <div className="field portal-search-area"><span>{t("Buscar usuarios por nombre o correo")}</span><Search alwaysOpen label={t("Buscar usuarios por nombre o correo")} value={accountSearch} onChange={(event) => setAccountSearch(event.target.value)} /></div>
           {!accountRows.length && <p className="portal-empty">{t("No hay usuarios que coincidan.")}</p>}
           {accountRows.map((account) => <details key={account.id} className="academic-account-row">
             <summary><strong>{account.name}</strong> · <span>{account.roles.map(t).join(", ")}</span>
