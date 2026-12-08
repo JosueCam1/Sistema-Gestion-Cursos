@@ -1,0 +1,539 @@
+
+/* ==========================================
+   IMPULSO POSGRADOS
+   ESTILOS EXCLUSIVOS DEL INICIO DE SESIÓN
+========================================== */
+
+.auth-shell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: #f5f7fc;
+  font-family: "Inter", "Segoe UI", sans-serif;
+}
+
+/* ==========================================
+   PANEL IZQUIERDO
+========================================== */
+
+.auth-visual {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 55px 65px;
+  color: #ffffff;
+  background: linear-gradient(140deg, #102b59, #1763a6 65%, #3989c9);
+}
+
+.brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.brand-mark {
+  width: 45px;
+  height: 45px;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.brand-name {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+}
+
+.brand-name span {
+  font-weight: 400;
+  opacity: 0.8;
+}
+
+.auth-visual-content {
+  position: relative;
+  z-index: 2;
+  max-width: 520px;
+  margin: auto 0;
+}
+
+.auth-visual .eyebrow {
+  display: inline-block;
+  color: #78c7ff;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 2px;
+}
+
+.auth-visual h1 {
+  margin: 20px 0;
+  color: #ffffff;
+  font-size: clamp(38px, 4vw, 58px);
+  line-height: 1.12;
+  letter-spacing: -2px;
+}
+
+.auth-visual-content p {
+  max-width: 440px;
+  color: #d7e8fa;
+  font-size: 16px;
+  line-height: 1.8;
+}
+
+.auth-benefits {
+  display: grid;
+  gap: 17px;
+  margin-top: 35px;
+}
+
+.auth-benefits span {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #edf6ff;
+  font-size: 14px;
+}
+
+.auth-benefits svg {
+  color: #77d9c0;
+}
+
+.auth-visual-footer {
+  color: #c7ddf3;
+  font-size: 12px;
+}
+
+/* DECORACIÓN */
+
+.auth-decoration {
+  position: absolute;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.auth-decoration-one {
+  width: 400px;
+  height: 400px;
+  right: -170px;
+  top: 10%;
+}
+
+.auth-decoration-two {
+  width: 280px;
+  height: 280px;
+  right: -100px;
+  top: 22%;
+}
+
+/* ==========================================
+   PANEL DERECHO
+========================================== */
+
+.auth-form-side {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  padding: 45px 30px;
+  background: #f7f9fd;
+}
+
+.auth-form-card {
+  width: 100%;
+  max-width: 430px;
+  padding: 42px;
+  background: #ffffff;
+  border: 1px solid #e8edf5;
+  border-radius: 22px;
+  box-shadow: 0 18px 55px rgba(24, 53, 94, 0.08);
+}
+
+.auth-mobile-brand {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 30px;
+  color: #164c87;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.auth-form-card > .eyebrow {
+  color: #2875b9;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 2px;
+}
+
+.auth-form-card h2 {
+  margin: 12px 0 8px;
+  color: #172d4d;
+  font-size: 31px;
+  letter-spacing: -1px;
+}
+
+.auth-form-card > p {
+  margin: 0 0 28px;
+  color: #718096;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+/* ==========================================
+   FORMULARIO
+========================================== */
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 19px;
+}
+
+.auth-form .field {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: 100%;
+}
+
+.auth-form .field > span,
+.auth-demo-access .field > span {
+  color: #33445c;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.auth-input-icon {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 51px;
+  padding: 0 14px;
+  border: 1px solid #dce4ef;
+  border-radius: 11px;
+  background: #fbfcfe;
+  color: #8293a9;
+  transition: 0.2s ease;
+}
+
+.auth-input-icon:focus-within {
+  border-color: #2879bd;
+  box-shadow: 0 0 0 3px rgba(40, 121, 189, 0.10);
+  background: #ffffff;
+}
+
+.auth-input-icon input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #263b58;
+  font-size: 14px;
+}
+
+.auth-input-icon input::placeholder {
+  color: #a6b1c0;
+}
+
+/* MOSTRAR / OCULTAR CONTRASEÑA */
+
+.password-toggle {
+  display: grid;
+  place-items: center;
+  padding: 5px;
+  border: none;
+  background: transparent;
+  color: #718096;
+  cursor: pointer;
+}
+
+.password-toggle:hover {
+  color: #1763a6;
+}
+
+/* RECUPERAR CONTRASEÑA */
+
+.auth-forgot {
+  align-self: flex-end;
+  margin-top: -9px;
+  border: none;
+  background: transparent;
+  color: #2476b8;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.auth-forgot:hover {
+  text-decoration: underline;
+}
+
+/* ==========================================
+   BOTONES
+========================================== */
+
+.auth-form-card .button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 49px;
+  padding: 12px 18px;
+  border: none;
+  border-radius: 11px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: 0.2s ease;
+}
+
+.auth-form-card .button-full {
+  width: 100%;
+}
+
+.auth-form-card .button-primary {
+  color: #ffffff;
+  background: linear-gradient(120deg, #1763a6, #2587c7);
+  box-shadow: 0 7px 18px rgba(31, 108, 174, 0.2);
+}
+
+.auth-form-card .button-primary:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 22px rgba(31, 108, 174, 0.28);
+}
+
+.auth-form-card .button-light {
+  color: #1763a6;
+  background: #eaf4fc;
+}
+
+.auth-form-card .button-light:hover {
+  background: #dceefa;
+}
+
+/* ==========================================
+   AVISO DE DEMOSTRACIÓN
+========================================== */
+
+.auth-demo-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 23px;
+  padding: 13px;
+  border: 1px solid #dceafa;
+  border-radius: 10px;
+  background: #f1f7fd;
+  color: #58718e;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.auth-demo-note svg {
+  flex-shrink: 0;
+  color: #2679b9;
+}
+
+/* ==========================================
+   ACCESO DE DEMOSTRACIÓN
+========================================== */
+
+.auth-demo-access {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  margin-top: 24px;
+  padding-top: 21px;
+  border-top: 1px solid #edf0f5;
+}
+
+.auth-demo-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #244568;
+  font-size: 13px;
+}
+
+.auth-demo-heading svg {
+  color: #2476b8;
+}
+
+.auth-demo-access .field {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.auth-demo-access select {
+  width: 100%;
+  height: 47px;
+  padding: 0 12px;
+  border: 1px solid #dce4ef;
+  border-radius: 10px;
+  outline: none;
+  background: #fbfcfe;
+  color: #33445c;
+  font-size: 13px;
+}
+
+.auth-demo-access select:focus {
+  border-color: #2879bd;
+}
+
+.auth-demo-access small {
+  color: #8290a3;
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* ==========================================
+   RECUPERACIÓN DE ACCESO
+========================================== */
+
+.auth-switch {
+  margin-top: 22px;
+  color: #718096;
+  font-size: 12px;
+  text-align: center;
+}
+
+.auth-switch button {
+  border: none;
+  background: transparent;
+  color: #2476b8;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* ==========================================
+   PIE DE PÁGINA
+========================================== */
+
+.auth-footer {
+  margin-top: 25px;
+  color: #8996a8;
+  font-size: 11px;
+  text-align: center;
+}
+
+/* ==========================================
+   ADAPTACIÓN A CELULARES Y TABLETS
+========================================== */
+
+@media (max-width: 900px) {
+  .auth-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .auth-visual {
+    display: none;
+  }
+
+  .auth-mobile-brand {
+    display: flex;
+  }
+
+  .auth-form-side {
+    min-height: 100vh;
+    padding: 25px 18px;
+  }
+}
+
+@media (max-width: 480px) {
+  .auth-form-card {
+    padding: 27px 21px;
+    border-radius: 17px;
+  }
+
+  .auth-form-card h2 {
+    font-size: 27px;
+  }
+
+  .auth-form-side {
+    padding: 18px 12px;
+  }
+}
+/* ==========================================
+   IDENTIDAD INSTITUCIONAL UNI - MAESTRÍAS
+========================================== */
+
+.brand-lockup {
+  justify-content: center;
+}
+
+.brand-mark {
+  display: none;
+}
+
+.brand-name {
+  color: #ffffff;
+  font-size: 25px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.brand-name span {
+  color: #b9ddff;
+  font-weight: 500;
+}
+
+.auth-mobile-brand {
+  justify-content: center;
+  color: #164c87;
+  font-size: 24px;
+  letter-spacing: 1px;
+}
+
+.auth-mobile-brand span {
+  color: #3989c9;
+  font-weight: 500;
+}
+
+/* ==========================================
+   FORMULARIO CENTRADO
+========================================== */
+
+.auth-form-side {
+  justify-content: center;
+  align-items: center;
+}
+
+.auth-form-card {
+  margin: auto;
+  text-align: center;
+}
+
+.auth-form-card > .eyebrow {
+  text-align: center;
+}
+
+.auth-form-card h2,
+.auth-form-card > p {
+  text-align: center;
+}
+
+.auth-form {
+  text-align: left;
+}
+
+/* Centrar botones */
+
+.auth-submit,
+.auth-demo-access > .button {
+  justify-content: center;
+}
+
+/* Quitar decoraciones circulares */
+
+.auth-decoration {
+  display: none;
+}
+

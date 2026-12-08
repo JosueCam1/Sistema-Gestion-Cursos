@@ -1,40 +1,76 @@
+
 import { useState } from "react";
-import { ArrowRight, CheckCircle2, GraduationCap, Info } from "lucide-react";
+import "./AuthScreen.css";
+import {
+  ArrowRight,
+  CheckCircle2,
+  GraduationCap,
+  Info,
+  Eye,
+  EyeOff,
+  LockKeyhole,
+  Mail,
+  ShieldCheck,
+} from "lucide-react";
 
 export function AuthScreen({ onLogin, notify }) {
   const [view, setView] = useState("login");
   const [demoRole, setDemoRole] = useState("coordinador");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState("");
+
   function submit(e) {
     e.preventDefault();
+
     if (view === "recover") {
       notify("Si el correo está registrado, recibirá instrucciones.");
       setView("login");
-    } else {
-      onLogin(demoRole);
+      return;
     }
+
+    if (!email.toLowerCase().endsWith("@uide.edu.ec")) {
+      notify("Ingresa un correo institucional @uide.edu.ec.");
+      return;
+    }
+
+    if (!password.trim()) {
+      notify("Ingresa tu contraseña.");
+      return;
+    }
+    if (!/^[a-zA-Z0-9]{1,8}$/.test(password)) {
+      notify("La contraseña debe tener máximo 8 caracteres y solo letras o números.");
+      return;
+    }
+
+    // Acceso simulado exclusivamente para el frontend.
+    onLogin(demoRole);
   }
+
   return (
     <main className="auth-shell">
       <section className="auth-visual">
         <div className="brand-lockup">
-          <span className="brand-mark">
-            <GraduationCap size={21} />
-          </span>
           <span className="brand-name">
-            impulso<span>posgrados</span>
+            UNI <span>| MAESTRÍAS</span>
           </span>
         </div>
+
         <div className="auth-visual-content">
           <span className="eyebrow">PORTAL ACADÉMICO</span>
+
           <h1>
             Tu siguiente paso
             <br />
             empieza aquí.
           </h1>
+
           <p>
             Un espacio para acompañar tu proceso de formación y crecimiento
             profesional.
           </p>
+
           <div className="auth-benefits">
             <span>
               <CheckCircle2 size={16} /> Sigue tu avance académico
@@ -47,66 +83,110 @@ export function AuthScreen({ onLogin, notify }) {
             </span>
           </div>
         </div>
+
         <span className="auth-decoration auth-decoration-one" />
         <span className="auth-decoration auth-decoration-two" />
+
         <small className="auth-visual-footer">
           Impulso · Formación de posgrado
         </small>
       </section>
+
       <section className="auth-form-side">
         <div className="auth-form-card">
           <div className="auth-mobile-brand">
-            <GraduationCap size={21} /> Impulso
+            UNI <span>| MAESTRÍAS</span>
           </div>
-          <span className="eyebrow">BIENVENIDO/A</span>
+
+
           <h2>
             {view === "login"
               ? "Inicia sesión"
-              : view === "recover"
-                ? "Recupera tu acceso"
-                : "Crea tu cuenta"}
+              : "Recupera tu acceso"}
           </h2>
+
           <p>
             {view === "login"
-              ? "Ingresa con tu correo institucional para continuar."
-              : view === "recover"
-                ? "Te enviaremos instrucciones al correo asociado a tu cuenta."
-                : "Regístrate para iniciar tu proceso de postulación."}
+              ? "Ingresa con tus credenciales institucionales para continuar."
+              : "Ingresa tu correo institucional para solicitar instrucciones de recuperación."}
           </p>
+
           <form onSubmit={submit} className="auth-form">
-            {view === "register" && (
-              <label className="field">
-                <span>Nombre completo</span>
+            <label className="field">
+              <span>Usuario</span>
+
+              <div className="auth-input-icon">
+                <Mail size={17} />
+
                 <input
                   required
-                  autoComplete="name"
-                  placeholder="Nombre y apellido"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="nombre@uide.edu.ec"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
                 />
-              </label>
-            )}
-            <label className="field">
-              <span>Correo electrónico</span>
-              <input
-                required
-                type="email"
-                autoComplete="email"
-                placeholder="nombre@institucion.edu.ec"
-              />
+              </div>
             </label>
-            {view !== "recover" && (
+
+            {view === "login" && (
               <label className="field">
                 <span>Contraseña</span>
-                <input
-                  required
-                  type="password"
-                  autoComplete={
-                    view === "login" ? "current-password" : "new-password"
-                  }
-                  placeholder="Ingresa tu contraseña"
-                  minLength="8"
-                />
+
+                <div className="auth-input-icon">
+                  <LockKeyhole size={17} />
+
+                  <input
+                    required
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="current-password"
+                    placeholder="Máximo 8 caracteres"
+                    maxLength={20}
+                    value={password}
+                    onChange={(e) => {
+                      const value = e.target.value;
+
+                      if (/[^a-zA-Z0-9]/.test(value)) {
+                        setPasswordError("Solo se permiten letras y números.");
+                        return;
+                      }
+
+                      if (value.length > 8) {
+                        setPasswordError("La contraseña permite máximo 8 caracteres.");
+                        return;
+                      }
+
+                      setPasswordError("");
+                      setPassword(value);
+                    }}
+                  />
+                
+                  <button
+                    type="button"
+                    className="password-toggle"
+                    onClick={() => setShowPassword(!showPassword)}
+                    aria-label={
+                      showPassword
+                        ? "Ocultar contraseña"
+                        : "Mostrar contraseña"
+                    }
+                  >
+                    {showPassword ? (
+                      <EyeOff size={17} />
+                    ) : (
+                      <Eye size={17} />
+                    )}
+                  </button>
+                </div>
+                {passwordError && (
+                  <small className="password-error">
+                    {passwordError}
+                  </small>
+                )}
+                
               </label>
             )}
+
             {view === "login" && (
               <button
                 className="auth-forgot"
@@ -116,59 +196,32 @@ export function AuthScreen({ onLogin, notify }) {
                 ¿Olvidaste tu contraseña?
               </button>
             )}
+
             <button
               className="button button-primary button-full auth-submit"
               type="submit"
             >
               {view === "login"
                 ? "Iniciar sesión"
-                : view === "recover"
-                  ? "Enviar instrucciones"
-                  : "Crear cuenta"}{" "}
+                : "Enviar instrucciones"}
+
               <ArrowRight size={16} />
             </button>
           </form>
-          <div className="auth-switch">
-            {view === "login" ? (
-              <>
-                ¿Aún no tienes cuenta?{" "}
-                <button onClick={() => setView("register")} type="button">
-                  Regístrate
-                </button>
-              </>
-            ) : (
-              <>
-                ¿Ya tienes una cuenta?{" "}
-                <button onClick={() => setView("login")} type="button">
-                  Inicia sesión
-                </button>
-              </>
-            )}
-          </div>
-          <p className="auth-demo-note">
-            <Info size={14} /> Acceso visual de demostración. La autenticación
-            se conectará a FastAPI.
-          </p>
-          {view === "login" && (
-            <div className="auth-demo-access">
-              <label className="field">
-                <span>Entrar directamente como</span>
-                <select value={demoRole} onChange={(event) => setDemoRole(event.target.value)}>
-                  <option value="coordinador">Coordinador</option>
-                  <option value="tutor">Tutor</option>
-                  <option value="postulante">Postulante</option>
-                  <option value="administrador">Administrador</option>
-                </select>
-              </label>
-              <button className="button button-light button-full" type="button" onClick={() => onLogin(demoRole)}>
-                Acceder a la demostración
+
+
+          {view === "recover" && (
+            <div className="auth-switch">
+              ¿Ya tienes acceso?{" "}
+              <button type="button" onClick={() => setView("login")}>
+                Volver al inicio de sesión
               </button>
-              <small>Acceso local de prueba; no requiere una cuenta real.</small>
             </div>
           )}
         </div>
+
         <footer className="auth-footer">
-          © 2026 Impulso · Ayuda y privacidad
+          © 2026. Desarrollado por estudiantes.        
         </footer>
       </section>
     </main>
