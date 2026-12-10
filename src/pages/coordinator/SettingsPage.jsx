@@ -1,3 +1,4 @@
+import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useState } from 'react';
 import { ArrowRight, Download, FileBarChart2, FileText, MessageCircle, Plus, UserRound, Users } from 'lucide-react';
 import { Screen, Section, SidePanel, DataTable, Status, Toggle } from '../../components/board/BoardPrimitives.jsx';
@@ -101,25 +102,25 @@ export function SettingsReferencePage({ actions }) {
       </Section>
       <Section marker="2" title="Parámetros" hint="Valores por defecto">
         <div className="reference-settings-fields">
-          <label>
+          <LabelInput>
             Plazo máximo (días)
             <input type="number" defaultValue="5" />
-          </label>
-          <label>
+          </LabelInput>
+          <LabelInput>
             Inactividad para riesgo alto (días)
             <input type="number" defaultValue="7" />
-          </label>
-          <label>
+          </LabelInput>
+          <LabelInput>
             Tamaño máx. de archivo (MB)
             <input type="number" defaultValue="10" />
-          </label>
-          <label>
+          </LabelInput>
+          <LabelInput>
             Formato de evidencias
             <select defaultValue="PDF">
               <option>PDF</option>
               <option>PDF o imagen</option>
             </select>
-          </label>
+          </LabelInput>
         </div>
       </Section>
     </Screen>

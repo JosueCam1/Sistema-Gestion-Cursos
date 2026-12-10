@@ -1,3 +1,4 @@
+import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useMemo, useState } from "react";
 import { Check, Eye } from "lucide-react";
 import { Avatar } from "../../components/ui.jsx";
@@ -73,10 +74,10 @@ export function TutorFollowupsPage({ notify, changeEvidence, reviewState }) {
       </Section>
       <Section marker="2" title={`Detalle del caso ${selected.id}`} hint={selected.applicant.name}>
         <div className="tutor-followup-fields">
-          <label className="reference-board-field">Resultado del contacto<textarea rows="3" value={draft.result} onChange={update("result")} /></label>
-          <label className="reference-board-field">Compromisos adquiridos<textarea rows="3" value={draft.commitment} onChange={update("commitment")} /></label>
-          <label className="reference-board-field">Observaciones y recomendaciones<textarea rows="3" value={draft.notes} onChange={update("notes")} /></label>
-          <label className="reference-board-field">Próxima acción<input value={draft.next} onChange={update("next")} placeholder="Ej.: llamar el 21/11" /></label>
+          <LabelInput className="reference-board-field">Resultado del contacto<textarea rows="3" value={draft.result} onChange={update("result")} /></LabelInput>
+          <LabelInput className="reference-board-field">Compromisos adquiridos<textarea rows="3" value={draft.commitment} onChange={update("commitment")} /></LabelInput>
+          <LabelInput className="reference-board-field">Observaciones y recomendaciones<textarea rows="3" value={draft.notes} onChange={update("notes")} /></LabelInput>
+          <LabelInput className="reference-board-field">Próxima acción<input value={draft.next} onChange={update("next")} placeholder="Ej.: llamar el 21/11" /></LabelInput>
         </div>
         <button type="button" className="reference-board-primary-action tutor-save-case" onClick={save}><Check size={16} /> Guardar cambios</button>
       </Section>

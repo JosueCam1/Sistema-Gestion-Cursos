@@ -1,3 +1,4 @@
+import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useMemo, useRef, useState } from "react";
 import { UploadCloud } from "lucide-react";
 import { DataTable, Screen, Section, SidePanel, Status } from "../../components/board/BoardPrimitives.jsx";
@@ -51,13 +52,13 @@ export function ApplicantEvidencePage({ reviewState, fileName, onFile, onSubmitE
       </SidePanel>
     }>
       <Section marker="1" title="Cargar evidencia" hint="PDF o proyecto">
-        <label className="reference-board-field applicant-evidence-activity">Actividad<select value={activity} onChange={(event) => setActivity(event.target.value)}>{[...new Set(reviewState.map((item) => item.title)), "Proyecto 2: propuesta", "Entrega final"].map((item) => <option key={item}>{item}</option>)}</select></label>
+        <LabelInput className="reference-board-field applicant-evidence-activity">Actividad<select value={activity} onChange={(event) => setActivity(event.target.value)}>{[...new Set(reviewState.map((item) => item.title)), "Proyecto 2: propuesta", "Entrega final"].map((item) => <option key={item}>{item}</option>)}</select></LabelInput>
         <div className="applicant-evidence-type">{["Certificado PDF", "Proyecto"].map((value) => <button type="button" key={value} className={kind === value ? "active" : ""} onClick={() => setKind(value)} aria-pressed={kind === value}>{value}</button>)}</div>
         <label className="applicant-evidence-drop" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const file = event.dataTransfer.files?.[0]; if (file) { if (file.size > 10 * 1024 * 1024) return notify("El archivo supera el límite de 10 MB."); onFile(file.name); } }}>
           <input ref={fileInput} type="file" accept={kind === "Certificado PDF" ? ".pdf,application/pdf" : ".pdf,.doc,.docx,.zip,.ppt,.pptx"} onChange={selectFile} />
           <UploadCloud size={22} /><span>{fileName || "Arrastra tu PDF o proyecto aquí (máx. 10 MB)"}</span>
         </label>
-        <label className="reference-board-field applicant-evidence-comment">Comentario para tu tutora<textarea rows="2" value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Contexto o nota de la entrega (opcional)" /></label>
+        <LabelInput className="reference-board-field applicant-evidence-comment">Comentario para tu tutora<textarea rows="2" value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Contexto o nota de la entrega (opcional)" /></LabelInput>
         <button type="button" className="reference-board-primary-action applicant-evidence-submit" disabled={!fileName} onClick={submit}><UploadCloud size={16} /> Enviar a revisión</button>
       </Section>
       <Section marker="2" title="Mis evidencias" hint="Fecha y estado">

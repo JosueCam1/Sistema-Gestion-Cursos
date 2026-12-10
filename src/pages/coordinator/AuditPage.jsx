@@ -1,3 +1,4 @@
+import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useState } from 'react';
 import { ArrowRight, Download, FileBarChart2, FileText, MessageCircle, Plus, UserRound, Users } from 'lucide-react';
 import { Screen, Section, SidePanel, DataTable, Status, Toggle } from '../../components/board/BoardPrimitives.jsx';
@@ -51,7 +52,7 @@ export function AuditReferencePage({ actions }) {
     >
       <Section marker="1" title="Filtros" hint="1.482 registros">
         <div className="reference-filter-fields">
-          <label>
+          <LabelInput>
             Usuario
             <select>
               <option>Todos</option>
@@ -59,8 +60,8 @@ export function AuditReferencePage({ actions }) {
               <option>C. Vega</option>
               <option>Sistema</option>
             </select>
-          </label>
-          <label>
+          </LabelInput>
+          <LabelInput>
             Módulo
             <select>
               <option>Todos</option>
@@ -69,7 +70,7 @@ export function AuditReferencePage({ actions }) {
               <option>Alertas</option>
               <option>Cursos</option>
             </select>
-          </label>
+          </LabelInput>
         </div>
       </Section>
       <Section marker="2" title="Registro de acciones" hint="Más recientes">

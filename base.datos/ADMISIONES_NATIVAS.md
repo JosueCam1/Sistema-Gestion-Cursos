@@ -1,0 +1,81 @@
+# Admisiones nativas de mil22-m
+
+Cuando se habilita este modo, **la base original de admisiones es la fuente de
+verdad**. FastAPI lee y escribe directamente en sus tablas; ya no depende de
+volver a copiar las matrículas para mostrar sus cambios. El frontend usa la API
+y no recibe credenciales de SQL Server. El portal conserva una base separada
+para sesiones, contraseña, preferencias y la vinculación de WhatsApp. Las
+cuentas vinculadas abren Admisiones; la demo académica anterior se conserva
+solo para cuentas no vinculadas o cuando se desactiva el modo.
+
+## Arranque en un entorno de pruebas
+
+1. En una instancia **aislada**, prepara el [DDL original](bdd.maestrias.sql).
+   El script crea y selecciona un nombre de base fijo: no lo ejecutes sobre una
+   instancia con la base del equipo. Ejecuta luego
+   [portal_adjuntos.sql](portal_adjuntos.sql) en esa misma base de pruebas.
+   Solo agrega dos tablas auxiliares: adjuntos privados y control de envíos.
+2. En una **segunda base de pruebas**, migra el portal con
+   `python -m alembic upgrade head`. Crea una cuenta administrativa local para
+   inicializar el portal. En su configuración privada:
+   - `DATABASE_URL`: base del portal.
+   - `MIL22_SOURCE_DATABASE_URL`: acceso de solo lectura a la base nativa.
+   - `MIL22_NATIVE_DATABASE_URL`: cuenta de aplicación de permisos mínimos
+     sobre **la misma base nativa**, con los permisos de escritura necesarios;
+     no usar `sa` ni permisos de creación de tablas en el servidor de la API.
+3. Vincula inicialmente las cuentas con el [puente de importación](INTEGRACION_PORTAL.md),
+   primero sin `--apply` y luego con `--apply` sobre la copia de pruebas. El
+   vínculo usa ID fuente, correo y rol; no copia contraseñas ni habilita WhatsApp.
+   Asigna una contraseña del portal desde la cuenta local. Para cuentas nuevas
+   creadas en Admisiones, repite el aprovisionamiento antes de intentar acceder.
+   No hay inscripción pública de **cuentas** sin autorización de administración.
+4. Arranca FastAPI y el frontend en modo conectado con `VITE_USE_BACKEND=true`.
+   Las cuentas vinculadas abren Admisiones; NORA requiere su propio número
+   verificado. Mantén apagadas las credenciales y los envíos reales durante la prueba.
+
+## Flujos disponibles por rol
+
+| Rol | Acciones |
+|---|---|
+| Administración | Cuentas y su acceso nativo, parámetros, catálogo, expedientes, alertas, matriz CSV y auditoría de operaciones de admisiones. |
+| Coordinación | Programas, convocatorias, requisitos, cursos, evaluaciones, revisión de documentos y evidencias, asignación individual de tutor, alertas, cierre de inscripción y reporte CSV. |
+| Tutoría | Revisa evidencias y registra contactos/acciones de sus propias inscripciones asignadas. No accede a documentos personales ni al curso completo por ser tutor. |
+| Postulante | Expediente propio, catálogos abiertos, inscripción, carga de documentos/evidencias PDF, revisión, avance, estado y avisos. NORA lee su tutor, plazos, avisos y estado de inscripción desde la base nativa. |
+
+Configura `DOCUMENTOS_OBLIGATORIOS` como lista de tipos separados por comas
+(`CEDULA,TITULO,CV,CERTIFICADO`) si el equipo decide exigirlos aprobados antes
+de inscribirse. Los requisitos descriptivos de las convocatorias se muestran
+separadamente: el esquema original no define el tipo de documento por requisito.
+
+La nota usa la última evidencia aprobada con nota por actividad. Su promedio
+se pondera sobre el peso total de las actividades; lo no entregado cuenta
+como cero. El avance es el porcentaje de actividades aprobadas con nota.
+Coordinación o administración aprueba explícitamente solo si se cumplen los
+mínimos de convocatoria. No se aprueba una inscripción automáticamente.
+
+Los PDFs se guardan de manera privada en una extensión de la base de origen
+(máximo 8 MB). No se abren ni copian URLs históricas ajenas al portal. Los
+controles actuales comprueban tipo y tamaño; configura escaneo de archivos y
+revisa la política de retención antes de recibir documentos reales.
+
+## Notificaciones y operaciones pendientes de producción
+
+Las operaciones crean avisos pendientes y registros de auditoría/trazabilidad.
+El trabajador unificado `python -m app.email_worker` procesa el correo académico
+y, con `ACADEMIC_EMAIL_NATIVE_ENABLED=true`, el de admisiones. Se recomienda
+primero configurar solo destinatarios de prueba. También se puede ejecutar
+`python -m app.admissions_notices --queue-deadlines` para encolar recordatorios
+del curso a 15, 10, 5, 3 y 1 días y simular el envío. La opción `--send` usa la
+configuración SMTP explícita de la [guía de notificaciones](../NOTIFICACIONES.md).
+El correo de admisiones incluye un texto genérico; el resultado incierto no se
+reintenta automáticamente. No programes dos trabajadores para la misma cola.
+La bandeja nativa no se reenvía por WhatsApp. Nora responde bajo demanda a
+cuentas activas con el teléfono registrado y vinculado, sin leer adjuntos.
+Las alarmas de riesgo de este módulo se crean desde el equipo académico.
+
+El módulo no concede permisos a usuarios sin vínculo, ni deja usar rutas
+académicas antiguas a una cuenta reasignada a Admisiones. Aún hacen falta
+probar el DDL y las operaciones en **SQL Server**, acordar políticas operativas
+de documentos e identidad y validar SMTP/Meta con números de prueba antes
+de habilitar el sistema real. El reporte implementado es CSV, no PDF/Excel
+nativo. Las pruebas automatizadas usan una adaptación del DDL a SQLite.

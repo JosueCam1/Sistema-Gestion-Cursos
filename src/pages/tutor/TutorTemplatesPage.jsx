@@ -1,3 +1,4 @@
+import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useState } from "react";
 import { Mail, Plus, Send } from "lucide-react";
 import { Section, Screen, SidePanel } from "../../components/board/BoardPrimitives.jsx";
@@ -68,10 +69,10 @@ export function TutorTemplatesPage({ showForm, notify }) {
       </Section>
       <Section marker="2" title="Editar plantilla" hint={selected.name}>
         <div className="tutor-template-editor">
-          <label className="reference-board-field">Nombre<input value={selected.name} onChange={update("name")} /></label>
-          <label className="reference-board-field">Canal<select value={selected.channel} onChange={update("channel")}><option>Correo</option><option>WhatsApp</option></select></label>
-          <label className="reference-board-field tutor-template-wide">Asunto<input value={selected.subject} onChange={update("subject")} placeholder="Asunto del mensaje" /></label>
-          <label className="reference-board-field tutor-template-wide">Mensaje<textarea rows="5" value={selected.message} onChange={update("message")} placeholder="Escribe el contenido de tu plantilla" /></label>
+          <LabelInput className="reference-board-field">Nombre<input value={selected.name} onChange={update("name")} /></LabelInput>
+          <LabelInput className="reference-board-field">Canal<select value={selected.channel} onChange={update("channel")}><option>Correo</option><option>WhatsApp</option></select></LabelInput>
+          <LabelInput className="reference-board-field tutor-template-wide">Asunto<input value={selected.subject} onChange={update("subject")} placeholder="Asunto del mensaje" /></LabelInput>
+          <LabelInput className="reference-board-field tutor-template-wide">Mensaje<textarea rows="5" value={selected.message} onChange={update("message")} placeholder="Escribe el contenido de tu plantilla" /></LabelInput>
         </div>
         <button type="button" className="reference-board-primary-action tutor-template-save" onClick={persist}><Mail size={15} /> Guardar plantilla</button>
       </Section>

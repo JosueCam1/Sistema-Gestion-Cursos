@@ -1,0 +1,149 @@
+/* Bencho-inspired fields use the portal's surfaces and typography.
+   The caption clears the stroke; the typed value sits well below it. */
+.field.lbi {
+  --lbi-bg: var(--surface, #fff);
+  --lbi-edge: #a4b3cb;
+  --lbi-accent: #355bc7;
+  --lbi-ink: var(--ink, #24324a);
+  position: relative;
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  padding-block-start: 0;
+  gap: .75rem;
+  isolation: isolate;
+  font: inherit;
+  margin: 0;
+}
+.field.lbi > .lbi-caption {
+  display: block;
+  min-width: 0;
+  padding-inline: .14rem;
+  color: #425574;
+  font-size: .85rem;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  transition: color 180ms ease;
+}
+.field.lbi:focus-within > .lbi-caption { color: var(--lbi-accent); }
+.field.lbi > :is(input, select, textarea, .auth-input-icon) {
+  width: 100%;
+  min-width: 0;
+  min-height: 49px;
+  box-sizing: border-box;
+  border: 1px solid var(--lbi-edge);
+  border-radius: 16px;
+  color: var(--lbi-ink);
+  background: var(--lbi-bg);
+  padding: .79rem .95rem;
+  margin: 0;
+  box-shadow: none;
+  line-height: 1.35;
+  font: inherit;
+}
+.field.lbi > .auth-input-icon { padding: 0 .85rem; }
+.field.lbi > .auth-input-icon input { min-width: 0; }
+.field.lbi > select { padding-inline-end: 1.7rem; }
+.field.lbi > textarea { min-height: 104px; resize: vertical; }
+.field.lbi > :is(input, select, textarea):focus, .field.lbi > .auth-input-icon:focus-within {
+  border-color: var(--lbi-accent);
+  outline: 2px solid color-mix(in srgb, var(--lbi-accent) 24%, transparent);
+  outline-offset: 1px;
+}
+.field.lbi > :is(input, select, textarea):disabled { background: #f4f6fb; color: #53637e; }
+.field.lbi > :is(input, select, textarea):user-invalid { border-color: #ad2839; }
+.field.lbi > input::placeholder, .field.lbi > textarea::placeholder { color: #5f708c; opacity: 1; }
+/* Give grouped controls room without pulling checkboxes and radio buttons
+   away from the text that is their click target. */
+.adm-form, .adm-fields, .academic-form, .whatsapp-pilot-tools form,
+form.whatsapp-pilot-tools, .student-home-filters, .auth-form {
+  gap: .94rem;
+}
+.adm-grid { gap: 1rem; }
+.adm-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.wa-invite-fields { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.wa-invite-fields > label { flex: 1 1 15rem; }
+.wa-invite-fields > button { min-height: 47px; }
+.nora-conversation form { gap: .85rem; }
+label:has(> input:is([type=checkbox],[type=radio])) > input { margin-inline-end: .42rem; }
+.admin-users-toolbar select:not(.lbi select), .role-switch-label > select {
+  min-height: 45px; border-radius: 14px; border: 1px solid #a4b3cb; padding-inline: .8rem;
+}
+/* The 48px height is constant. More width exposes the same search field;
+   the lens stays at a fixed inset from the leading edge. */
+.portal-search {
+  position: relative;
+  display: block;
+  min-width: 48px;
+  max-width: 100%;
+  width: 48px;
+  height: 48px;
+  flex: 0 0 auto;
+  border: 1px solid #a4b3cb;
+  border-radius: 999px;
+  overflow: hidden;
+  color: #35547a;
+  background: var(--surface, #fff);
+  transition: width 250ms cubic-bezier(.2,.8,.25,1), border-color 180ms ease, box-shadow 180ms ease;
+}
+.portal-search[data-open="true"] { width: min(100%, 19rem); }
+.portal-search[data-inline="false"] { width: 100%; flex: 1 1 auto; }
+.portal-search:focus-within { border-color: #355bc7; box-shadow: 0 0 0 2px #c7d5ff; }
+.portal-search-launch { cursor: pointer; }
+.portal-search-launch:hover { background: #f0f5ff; border-color: #627bb3; }
+.seek-lens { position: absolute; pointer-events: none; inset-inline-start: 13px; inset-block-start: 13px; z-index: 1; }
+.portal-search .seek-field {
+  width: 100%; height: 100%; min-width: 0; padding: 0 13px 0 42px;
+  appearance: none; border: 0; outline: 0; background: transparent;
+  color: var(--ink, #24324a); font: inherit; opacity: 1; margin: 0;
+}
+.portal-search .seek-field::placeholder { color: #53698a; opacity: 1; }
+.portal-search[data-open="false"] .seek-field { color: transparent; pointer-events: none; opacity: 0; }
+.portal-search .seek-hit { position: absolute; inset: 0; width: 100%; background: transparent; border: 0; cursor: pointer; }
+.portal-search .seek-hit:active { background: #dfe9fc55; }
+.floating-search-input { gap: .7rem; padding: .8rem; }
+.field.portal-search-area { min-width: 0; gap: .45rem; }
+@media (prefers-reduced-motion: reduce) {
+  .portal-search, .field.lbi > .lbi-caption { transition: none; }
+}
+
+/* Keep dense admissions cards wide enough for full labels. */
+.adm-module .adm-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(19rem, 31%)), 1fr));
+}
+.student-home-note .field.lbi { margin-block-start: .6rem; }
+.student-home-note .field.lbi > textarea { min-height: 72px; }
+
+/* The same vertical spacing also covers legacy labels and help text.
+   Checks, radios, search, and the file drop zone keep their own layout. */
+:where(#root) label:not(.lbi):has(> :is(select, textarea, input:not([type=checkbox],[type=radio],[type=hidden],[type=file],[type=range],[type=search]))):not(:has(> .sr-only)) {
+  display: grid;
+  min-width: 0;
+  row-gap: .75rem;
+}
+:where(#root) label:not(.lbi) > :is(select, textarea, input:not([type=checkbox],[type=radio],[type=hidden],[type=file],[type=range],[type=search])) {
+  max-width: 100%;
+}
+.field.portal-search-area { gap: .75rem; width: 100%; max-width: 27rem; }
+.admin-users-toolbar { align-items: end; }
+.admin-users-toolbar > .admin-user-search { align-self: end; }
+@media (max-width: 700px) {
+  .admin-users-toolbar > .admin-user-search { grid-column: 1 / -1; }
+}
+
+/* Agenda, assignments, calendar and notifications share this same layout.
+   Bound the grid on wide screens; wrap by available space, not by role. */
+.academic-content .academic-filter-grid {
+  width: 100%;
+  max-width: 77rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr));
+  align-items: start;
+  gap: 1rem;
+  padding-block: .2rem .75rem;
+}
+.academic-filter-grid > .field.lbi { width: 100%; }
+.academic-filter-grid > .field.lbi > :is(input,select) { min-inline-size: 0; }
+.academic-subpanel[open] > summary { margin-block-end: .9rem; }
+.field.portal-role-field { min-width: min(9rem, 35vw); }
+.field.portal-weight-field { max-inline-size: 17rem; margin-block: .8rem; }

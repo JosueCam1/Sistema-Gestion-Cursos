@@ -1,3 +1,4 @@
+import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { Button } from '../../components/ui/Button.jsx';
 import { useState } from 'react';
 import { ArrowRight, Download, FileBarChart2, FileText, MessageCircle, Plus, UserRound, Users } from 'lucide-react';
@@ -253,15 +254,15 @@ export function CoursesReferencePage({ actions }) {
         </header>
         <form onSubmit={saveCourse}>
           <Section marker="A" title="Datos del curso">
-            <label className="reference-board-field">
+            <LabelInput className="reference-board-field">
               Nombre del curso
               <input
                 value={draft.name}
                 onChange={(event) => updateDraft("name", event.target.value)}
                 required
               />
-            </label>
-            <label className="reference-board-field">
+            </LabelInput>
+            <LabelInput className="reference-board-field">
               Programa
               <select
                 value={draft.program}
@@ -273,8 +274,8 @@ export function CoursesReferencePage({ actions }) {
                 <option>Finanzas</option>
                 <option>Todos</option>
               </select>
-            </label>
-            <label className="reference-board-field">
+            </LabelInput>
+            <LabelInput className="reference-board-field">
               Fecha límite de cumplimiento
               <input
                 type="date"
@@ -284,7 +285,7 @@ export function CoursesReferencePage({ actions }) {
                 }
                 required
               />
-            </label>
+            </LabelInput>
           </Section>
           <Section marker="B" title="Ponderación">
             <div className="reference-weight-chips">
@@ -300,20 +301,14 @@ export function CoursesReferencePage({ actions }) {
                 </button>
               ))}
             </div>
-            <label className="reference-weight-editor">
-              Peso de {activeWeight}
-              <span>
-                <input
+            <LabelInput className="portal-weight-field"><span>Peso de {activeWeight} (%)</span><input
                   type="number"
                   min="0"
                   max="100"
                   value={weights[activeWeight]}
                   onChange={(event) => updateWeight(event.target.value)}
                   aria-label={"Peso porcentual de " + activeWeight}
-                />
-                %
-              </span>
-            </label>
+                /></LabelInput>
             <progress
               className="reference-weight-progress"
               max="100"
@@ -331,7 +326,7 @@ export function CoursesReferencePage({ actions }) {
             </p>
           </Section>
           <Section marker="C" title="Plazo máximo">
-            <label className="reference-board-field">
+            <LabelInput className="reference-board-field">
               Días máximos de prórroga
               <input
                 type="number"
@@ -342,7 +337,7 @@ export function CoursesReferencePage({ actions }) {
                   updateDraft("extensionDays", event.target.value)
                 }
               />
-            </label>
+            </LabelInput>
             <Button variant="boardPrimary" type="submit">
               Guardar curso
             </Button>

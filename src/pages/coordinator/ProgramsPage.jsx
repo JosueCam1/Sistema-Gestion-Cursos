@@ -1,3 +1,4 @@
+import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import {
@@ -75,12 +76,12 @@ export function ProgramsReferencePage({ actions }) {
       <SidePanel title="Nuevo programa" subtitle="Configuración rápida">
         <form onSubmit={saveProgram}>
           <Section marker="A" title="Datos básicos">
-            <label className="reference-board-field" htmlFor="program-name">Nombre del programa
+            <LabelInput className="reference-board-field" htmlFor="program-name">Nombre del programa
               <input id="program-name" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="Ej.: Maestría en Datos" required />
-            </label>
+            </LabelInput>
             <div className="reference-program-dates">
-              <label className="reference-board-field">Fecha de inicio<input type="date" value={draft.start} onChange={(event) => setDraft({ ...draft, start: event.target.value })} required /></label>
-              <label className="reference-board-field">Fecha de cierre<input type="date" value={draft.end} onChange={(event) => setDraft({ ...draft, end: event.target.value })} required /></label>
+              <LabelInput className="reference-board-field">Fecha de inicio<input type="date" value={draft.start} onChange={(event) => setDraft({ ...draft, start: event.target.value })} required /></LabelInput>
+              <LabelInput className="reference-board-field">Fecha de cierre<input type="date" value={draft.end} onChange={(event) => setDraft({ ...draft, end: event.target.value })} required /></LabelInput>
             </div>
           </Section>
           <Section marker="B" title="Requisitos de aprobación">

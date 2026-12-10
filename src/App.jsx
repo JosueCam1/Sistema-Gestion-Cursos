@@ -1,3 +1,5 @@
+import { SearchTrigger } from "./components/ui/Search.jsx";
+import { LabelInput } from "./components/ui/LabelInput.jsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
@@ -685,17 +687,8 @@ export default function App() {
             <strong>{currentTitle}</strong>
           </div>
           <div className="top-actions">
-            <button
-              type="button"
-              className="global-search"
-              onClick={() => setSearchOpen(true)}
-            >
-              <Search size={16} />
-              <span>Buscar personas, programas...</span>
-              <kbd>Ctrl K</kbd>
-            </button>
-            <label className="role-switch-label">
-              <span className="sr-only">Vista de rol</span>
+            <SearchTrigger label="Buscar personas y programas" onClick={() => setSearchOpen(true)} />
+            <LabelInput className="portal-role-field"><span>Vista de rol</span>
               <select
                 className="role-switch"
                 value={role}
@@ -707,9 +700,7 @@ export default function App() {
                     {label}
                   </option>
                 ))}
-              </select>
-              <ChevronDown size={14} />
-            </label>
+              </select></LabelInput>
             <div className="notification-wrap">
               <button
                 type="button"
@@ -817,14 +808,14 @@ export default function App() {
             </div>
             <div className="heading-actions">
               {role === "coordinador" && route !== "perfil" && (
-                <label className="convocation-select">
+                <LabelInput className="convocation-select">
                   <CalendarDays size={15} />
                   <select aria-label="Convocatoria" defaultValue="2026A">
                     <option value="2026A">Convocatoria 2026-A</option>
                     <option value="2025B">Convocatoria 2025-B</option>
                   </select>
                   <ChevronDown size={14} />
-                </label>
+                </LabelInput>
               )}
               {route === "postulantes" && (
                 <button

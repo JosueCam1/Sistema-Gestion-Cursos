@@ -1,0 +1,6 @@
+{
+  "name": "portal-nora-local",
+  "private": true,
+  "type": "module",
+  "dependencies": {"node-llama-cpp": "3.22.4"}
+}
