@@ -5,7 +5,7 @@ import json
 from os import environ
 
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import MetaData, Table, create_engine, select, true, update
+from sqlalchemy import MetaData, Table, create_engine, inspect, select, true, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 
@@ -36,7 +36,9 @@ class AdmissionsStore:
             self.metadata = MetaData()
             with self.engine.connect() as conn:
                 self.metadata.reflect(conn, only=NATIVE_TABLES, resolve_fks=False)
-            self.tables = {name: self.metadata.tables[name] for name in NATIVE_TABLES}
+                if inspect(conn).has_table("PORTAL_SEGUIMIENTO_DETALLE"):
+                    self.metadata.reflect(conn, only=("PORTAL_SEGUIMIENTO_DETALLE",), resolve_fks=False)
+            self.tables = dict(self.metadata.tables)
         except Exception:
             self.engine.dispose()
             raise
@@ -73,6 +75,32 @@ class NativeContext:
         t = self.tables[table]
         return self.conn.execute(update(t).where(t.c[key] == value).values(**values)).rowcount
 
+    @property
+    def program_ids(self):
+        if self.role != "COORDINADOR":
+            return None
+        policy = self.row("PARAMETROS_SISTEMA", "CLAVE", f"COORDINACION_PROGRAMAS_{self.actor_id}")
+        if policy is None or policy["VALOR"].strip().upper() == "GLOBAL":
+            return None
+        values = [value.strip() for value in policy["VALOR"].split(",")]
+        if not all(value.isascii() and value.isdecimal() and len(value) <= 10 for value in values):
+            return ()
+        return tuple(int(value) for value in values)
+
+    def program_calls(self, programs):
+        calls = self.tables["CONVOCATORIAS"]
+        return select(calls.c.ID_CONVOCATORIA).where(calls.c.ID_PROGRAMA.in_(programs))
+
+    def visible_applicants(self):
+        enrollments = self.tables["INSCRIPCIONES_CURSO"]
+        return select(enrollments.c.ID_POSTULANTE).where(self.enrollment_scope(enrollments)).correlate(None)
+
+    def require_applicant(self, applicant):
+        if self.program_ids is not None and self.conn.scalar(
+            self.visible_applicants().where(self.tables["INSCRIPCIONES_CURSO"].c.ID_POSTULANTE == applicant).limit(1)
+        ) is None:
+            raise HTTPException(404, "Postulante no disponible.")
+
     def enrollment_scope(self, enrollment=None):
         e = enrollment if enrollment is not None else self.tables["INSCRIPCIONES_CURSO"]
         if self.role == "POSTULANTE":
@@ -84,6 +112,12 @@ class NativeContext:
                 link.c.ID_TUTOR == self.actor_id,
                 link.c.ACTIVO == true(),
             ).exists()
+        programs = self.program_ids
+        if programs is not None:
+            courses = self.tables["CURSOS_PREPARATORIOS"]
+            return e.c.ID_CURSO.in_(select(courses.c.ID_CURSO).where(
+                courses.c.ID_CONVOCATORIA.in_(self.program_calls(programs))
+            ))
         return e.c.ID_INSCRIPCION > 0
 
     def enrollment(self, identifier):

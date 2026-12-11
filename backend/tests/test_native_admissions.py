@@ -46,6 +46,10 @@ def install_test_sql(conn):
         INTENTO_EN DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, FINALIZADO_EN DATETIME NULL,
         PRIMARY KEY (ID_NOTIFICACION, MODO)
     )"""))
+    conn.execute(text("""CREATE TABLE PORTAL_SEGUIMIENTO_DETALLE (
+        ID_SEGUIMIENTO INTEGER PRIMARY KEY REFERENCES SEGUIMIENTOS_TUTOR(ID_SEGUIMIENTO),
+        ACCION TEXT NOT NULL
+    )"""))
 
 def seed_native(url):
     engine = create_engine(url)
@@ -100,6 +104,30 @@ def enter(client, account):
     assert r.status_code == 200, r.text
 
 
+def test_self_registration_requires_verified_email_and_only_grants_applicant(native, monkeypatch):
+    client, source = native
+    sent = []
+    monkeypatch.setenv("ADMISSIONS_SIGNUP_SECRET", "fictitious-secret-for-testing-only-do-not-use")
+    monkeypatch.setenv("ACADEMIC_EMAIL_ENABLED", "true")
+    monkeypatch.setenv("ACADEMIC_EMAIL_MODE", "smtp")
+    monkeypatch.setattr("app.admissions_signup.transport", lambda: ("smtp", lambda *args: sent.append(args)))
+    assert client.get(API + "/signup").json()["enabled"]
+    assert client.post(API + "/signup/request", json={"email": "nuevo@example.com"}).status_code == 202
+    token = sent[0][2].split()[-1]
+    payload = {"token": token, "first_name": "Nuevo", "last_name": "Ficticio", "password": PASSWORD}
+    assert client.post(API + "/signup/confirm", json={**payload, "role": "ADMIN"}).status_code == 422
+    assert client.post(API + "/signup/confirm", json={**payload, "token": token + "x"}).status_code == 422
+    assert client.post(API + "/signup/confirm", json=payload).status_code == 201
+    assert client.post(API + "/signup/confirm", json=payload).status_code == 409
+    enter(client, "nuevo")
+    assert client.get(API + "/workspace").json()["role"] == "POSTULANTE"
+    assert client.get("/api/v1/academic/sections").status_code == 409
+    with source.connect() as conn:
+        assert conn.execute(text("SELECT TIPO_EVENTO FROM NOTIFICACIONES_ENVIADAS")).scalars().all() == [
+            "REGISTRO_COMPLETADO"
+        ]
+
+
 def identifier(r):
     assert r.status_code in (200, 201), r.text
     return r.json()["id"]
@@ -107,6 +135,46 @@ def identifier(r):
 
 def catalog_input(client, entity, **values):
     return identifier(client.post(API + "/manage/catalog/" + entity, json=values))
+
+
+def test_activity_reminders_and_recalculation_use_saved_records(native):
+    from app.admissions_notices import MILESTONES, enqueue_deadlines
+
+    client, source = native
+    today = day_now()
+    enter(client, "admin")
+    program = catalog_input(client, "programs", CODIGO="PLAZOS", NOMBRE="Programa de prueba")
+    call = catalog_input(client, "calls", ID_PROGRAMA=program, NOMBRE="Convocatoria",
+                         FECHA_INICIO=str(today), FECHA_CIERRE=str(today + timedelta(days=25)), ESTADO="ACTIVA")
+    course = catalog_input(client, "courses", ID_CONVOCATORIA=call, CODIGO="PLAZOS",
+                           NOMBRE="Curso", FECHA_LIMITE=str(today + timedelta(days=25)))
+    approved = catalog_input(client, "activities", ID_CURSO=course, TIPO="ACTIVIDAD", TITULO="Calificada",
+                             FECHA_LIMITE=str(today + timedelta(days=1)), PONDERACION=100)
+    enter(client, "aspirante")
+    assert client.put(API + "/me/profile", json={"identification": "FIC-PLAZO"}).status_code == 200
+    enrollment = identifier(client.post(API + "/me/enrollments", json={"course_id": course}))
+    with source.begin() as conn:
+        conn.execute(text("INSERT INTO EVIDENCIAS_ENTREGA (ID_INSCRIPCION, ID_ACTIVIDAD, TIPO_ENTREGA,"
+                          " NOMBRE_ARCHIVO, URL_ARCHIVO, ESTADO_REVISION, CALIFICACION)"
+                          " VALUES (:eid,:aid,'PROYECTO','prueba.pdf','ficticio','APROBADA',92)"),
+                     {"eid": enrollment, "aid": approved})
+    enter(client, "admin")
+    for days in MILESTONES:
+        catalog_input(client, "activities", ID_CURSO=course, TIPO="ACTIVIDAD", TITULO=f"Pendiente {days}",
+                      FECHA_LIMITE=str(today + timedelta(days=days)), PONDERACION=20)
+    store = client.app.state.admissions
+    with store.engine.begin() as conn:
+        assert enqueue_deadlines(conn, store.tables, today) == 5
+        assert enqueue_deadlines(conn, store.tables, today) == 0
+        events = conn.execute(text("SELECT TIPO_EVENTO FROM NOTIFICACIONES_ENVIADAS WHERE TIPO_EVENTO LIKE 'ACT%'")).scalars()
+        assert {int(event.split("_")[2][:-1]) for event in events} == set(MILESTONES)
+    update = client.put(API + f"/manage/catalog/activities/{approved}", json={"PONDERACION": 50})
+    assert update.status_code == 200, update.text
+    row, = client.get(API + "/workspace").json()["enrollments"]
+    assert row["PORCENTAJE_AVANCE"] == 16.67
+    assert row["CALIFICACION_ACTUAL"] == 30.67
+    assert row["DIAS_RESTANTES"] == 25
+    assert "Plazo próximo" in row["MOTIVOS_RIESGO"]
 
 
 def test_postulacion_to_review_audit_and_live_nora(native):
@@ -188,15 +256,53 @@ def test_postulacion_to_review_audit_and_live_nora(native):
     assert client.get(API + "/workspace").json()["enrollments"][0]["TIENE_TUTOR_ACTIVO"] is True
     assert client.get(API + f"/files/evidence/{evidence}").content == pdf
     assert client.get(API + f"/files/documents/{document}").status_code == 403
-    assert client.post(API + f"/enrollments/{eid}/followups", json={"channel":"LLAMADA","result":"Atendido"}).status_code in (200,201)
+    assert client.post(API + f"/enrollments/{eid}/followups", json={
+        "channel": "LLAMADA", "result": "Atendido", "action": "Revisar el borrador",
+        "commitments": "Corregir el índice", "recommendations": "Consultar la guía", "evidence_id": evidence,
+    }).status_code == 201
+    assert "Corregir el índice" in client.get(API + "/export/followups").text
     assert client.put(API + f"/review/evidence/{evidence}", json={"status":"APROBADA","grade":92}).status_code == 200
     enter(client, "coord")
     assert client.put(API + f"/enrollments/{eid}/status", json={"status":"APROBADO"}).status_code == 200
+    classroom = API + f"/enrollments/{eid}/classroom"
+    assert client.put(classroom, json={"section_id": 1}).status_code == 403
+    enter(client, "admin")
+    section = identifier(client.post("/api/v1/academic/sections", json={
+        "subject": "Aula de nivelación", "section": "A", "term": "2026-A",
+    }))
+    for _ in range(2):
+        assert client.put(classroom, json={"section_id": section}).status_code == 200
+    enter(client, "aspirante")
+    assert {row["id"] for row in client.get("/api/v1/academic/sections").json()} == {section}
+    enter(client, "admin")
+    assert client.delete(classroom).status_code == 204
+    enter(client, "aspirante")
+    assert client.get("/api/v1/academic/sections").json() == []
+    enter(client, "admin")
+    catalog_input(client, "configuration", CLAVE="COORDINACION_PROGRAMAS_21", VALOR=str(p + 1000))
+    enter(client, "coord")
+    filtered = client.get(API + "/workspace").json()
+    assert filtered["enrollments"] == filtered["evidence"] == filtered["documents"] == []
+    assert filtered["catalog"]["programs"] == []
+    assert client.get(API + f"/files/evidence/{evidence}").status_code == 404
+    assert client.put(API + f"/manage/catalog/programs/{p}", json={"NOMBRE": "Fuera de alcance"}).status_code == 403
+    enter(client, "admin")
+    policy = next(row for row in client.get(API + "/workspace").json()["configuration"]
+                  if row["CLAVE"] == "COORDINACION_PROGRAMAS_21")
+    assert client.put(API + f"/manage/catalog/configuration/{policy['ID_PARAMETRO']}",
+                      json={"VALOR": str(p)}).status_code == 200
+    enter(client, "coord")
+    assert {row["ID_INSCRIPCION"] for row in client.get(API + "/workspace").json()["enrollments"]} == {eid}
     report = client.get(API + "/export/enrollments")
     assert report.status_code == 200 and "APROBADO" in report.text
+    assert "NOMBRE_PROGRAMA" in report.text and "NUM_SEGUIMIENTOS" in report.text
+    assert client.get(API + f"/enrollments/{eid}/report.pdf").content.startswith(b"%PDF-")
+    enter(client, "admin")
     work = client.get(API + "/workspace").json()
     assert work["enrollments"][0]["CALIFICACION_ACTUAL"] == 92
     assert work["enrollments"][0]["PORCENTAJE_AVANCE"] == 100
+    assert work["evidence"][0]["NOMBRE_REVISOR"] == "tutor Ficticio"
+    assert work["indicators"] == {"APROBADO": 1}
     assert len(work["history"]) >= 4
     assert {row["ESTADO_ENVIO"] for row in work["notices"]} == {"PENDIENTE"}
     from app.admissions_notices import process

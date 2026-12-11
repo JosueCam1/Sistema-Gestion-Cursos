@@ -34,6 +34,7 @@ def create_app():
     app.state.origin = environ.get("APP_ORIGIN", "http://localhost:5173").rstrip("/")
     app.state.cookie_secure = environ.get("COOKIE_SECURE", "true").lower() != "false"
     app.state.login_limiter = LoginLimiter()
+    app.state.signup_limiter = LoginLimiter()
 
     @app.middleware("http")
     async def protect_api_responses(request, call_next):

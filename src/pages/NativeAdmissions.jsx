@@ -420,6 +420,9 @@ function Enrollments({ data, applicant, manage, busy, perform }) {
           <div className="adm-meta">
             <span>{say("Progreso")}: {row.PORCENTAJE_AVANCE ?? 0}%</span>
             <span>{say("Calificación")}: {row.CALIFICACION_ACTUAL ?? "—"}</span>
+            <span>{say("Días restantes")}: {row.DIAS_RESTANTES ?? "—"}</span>
+            {row.RIESGO_CALCULADO && <span>{say("Riesgo calculado")}: {human(row.RIESGO_CALCULADO)}
+              {row.MOTIVOS_RIESGO?.length > 0 && <> · {row.MOTIVOS_RIESGO.join(", ")}</>}</span>}
             {!applicant && row.NIVEL_RIESGO && <span>{say("Riesgo")}: <Pill value={row.NIVEL_RIESGO} /></span>}
             <span>{say("Inscripción")}: {dateText(row.FECHA_INSCRIPCION, locale)}</span>
           </div>
@@ -428,6 +431,31 @@ function Enrollments({ data, applicant, manage, busy, perform }) {
           {assignments.length > 0 && <ul className="adm-inline-list">{assignments.map(item => <li key={item.ID_ASIGNACION ?? item.ID_TUTOR}>
             {say("Tutor")}: {item.NOMBRE_TUTOR ?? tutorOptions.find(([id]) => id === item.ID_TUTOR)?.[1] ?? "#" + item.ID_TUTOR}
           </li>)}</ul>}
+          {manage && <a href={apiBaseUrl.replace(/\/$/, "") + ROOT + "/enrollments/" + row.ID_INSCRIPCION + "/report.pdf"}>
+            {say("Descargar informe PDF")}
+          </a>}
+          {data.role === "ADMIN" && row.ESTADO_PROCESO === "APROBADO" && (
+            row.AULA_PARALELO_ID ? <div>
+              <p>{say("Paralelo académico")}: {(data.classroom_sections ?? []).filter(section => section.id === row.AULA_PARALELO_ID)
+                .map(section => `${section.subject} · ${section.section} · ${section.term}`).join("") || row.AULA_PARALELO_ID}</p>
+              <button type="button" className="button button-light" disabled={busy} onClick={() => {
+                if (window.confirm(say("¿Retirar el vínculo con este paralelo?"))) {
+                  perform(() => api("/enrollments/" + row.ID_INSCRIPCION + "/classroom", "DELETE"));
+                }
+              }}>{say("Retirar vínculo con el aula")}</button>
+            </div> : <form className="adm-form" onSubmit={event => {
+              event.preventDefault();
+              const sectionId = Number(new FormData(event.currentTarget).get("section_id"));
+              if (sectionId > 0) perform(() => api("/enrollments/" + row.ID_INSCRIPCION + "/classroom", "PUT", {section_id: sectionId}));
+            }}>
+              <OptionSelect name="section_id" label={say("Paralelo académico")} options={(data.classroom_sections ?? []).map(
+                section => [section.id, `${section.subject} · ${section.section} · ${section.term}`]
+              )} />
+              <button type="submit" className="button button-primary" disabled={busy || !data.classroom_sections?.length}>
+                {say("Matricular en el aula")}
+              </button>
+            </form>
+          )}
           {manage && row.ESTADO_PROCESO === "EN_CURSO" && <div className="adm-grid">
             <form className="adm-form" onSubmit={event => {
               const values = formData(event);
@@ -484,6 +512,7 @@ function Evidence({ data, applicant, busy, perform, upload }) {
         <summary><strong>{row.TITULO ?? row.NOMBRE_ARCHIVO}</strong> <Pill value={row.ESTADO_REVISION} /></summary>
         <p>{row.NOMBRE_POSTULANTE && <>{row.NOMBRE_POSTULANTE} · </>}{human(row.TIPO_ENTREGA)} · {dateText(row.FECHA_CARGA, locale)}</p>
         {row.CALIFICACION != null && <p>{say("Calificación")}: {row.CALIFICACION}/100</p>}
+        {row.NOMBRE_REVISOR && <p>{say("Responsable de revisión")}: {row.NOMBRE_REVISOR}</p>}
         {row.OBSERVACIONES && <p>{row.OBSERVACIONES}</p>}
         <FileLink section="evidence" id={row.ID_EVIDENCIA} available={row.HAS_FILE} />
         {!applicant && (row.ESTADO_REVISION === "PENDIENTE" || (row.ESTADO_REVISION === "APROBADA" && row.CALIFICACION == null))
@@ -531,6 +560,9 @@ function Followup({ data, busy, perform }) {
         channel: textValue(values, "channel"), result: textValue(values, "result"), notes: textValue(values, "notes"),
         next_action: textValue(values, "next_action"), response: textValue(values, "response"),
         status: textValue(values, "status"),
+        action: data.followup_details_enabled ? nullableText(values, "action") : null,
+        commitments: nullableText(values, "commitments"), recommendations: nullableText(values, "recommendations"),
+        evidence_id: values.get("evidence_id") ? Number(values.get("evidence_id")) : null,
       }))) form.reset();
     }}>
       <OptionSelect name="id" label={say("Inscripción asignada")} options={choices} />
@@ -539,6 +571,11 @@ function Followup({ data, busy, perform }) {
       <Field name="notes" label={say("Observaciones")} type="textarea" required={false} limit={2000} />
       <Field name="response" label={say("Respuesta del postulante")} type="textarea" required={false} limit={2000} />
       <Field name="next_action" label={say("Próxima acción")} required={false} limit={255} />
+      {data.followup_details_enabled && <Field name="action" label={say("Acción realizada")} required={false} limit={500} />}
+      <Field name="commitments" label={say("Compromisos")} type="textarea" required={false} limit={2000} />
+      <Field name="recommendations" label={say("Recomendaciones")} type="textarea" required={false} limit={2000} />
+      <OptionSelect name="evidence_id" label={say("Evidencia asociada")} required={false}
+        options={(data.evidence ?? []).map(row => [row.ID_EVIDENCIA, `#${row.ID_EVIDENCIA} · ${row.TITULO} · ${row.NOMBRE_POSTULANTE}`])} />
       <OptionSelect name="status" label={say("Estado del caso")} defaultValue="ABIERTO"
         options={contactStates.map(value => [value, human(value)])} />
       <button type="submit" className="button button-primary" disabled={busy}>{say("Registrar contacto")}</button>
@@ -547,32 +584,49 @@ function Followup({ data, busy, perform }) {
     <ul className="adm-inline-list">{rows.map(row => <li key={row.ID_SEGUIMIENTO}>
       <strong>{row.RESULTADO_CONTACTO}</strong> · {human(row.TIPO_CONTACTO)} · {dateText(row.FECHA_CONTACTO, locale)}
       {" "}<Pill value={row.ESTADO_CASO} />{row.PROXIMA_ACCION && <p>{say("Próxima acción")}: {row.PROXIMA_ACCION}</p>}
+      <p>#{row.ID_SEGUIMIENTO} · {row.RESPONSABLE}</p>
+      {row.ACCION && <p>{say("Acción realizada")}: {row.ACCION}</p>}
+      {row.RESPUESTA_POSTULANTE && <p>{say("Respuesta del postulante")}: {row.RESPUESTA_POSTULANTE}</p>}
+      {row.OBSERVACIONES && <p>{say("Observaciones")}: {row.OBSERVACIONES}</p>}
+      {row.COMPROMISOS && <p>{say("Compromisos")}: {row.COMPROMISOS}</p>}
+      {row.RECOMENDACIONES && <p>{say("Recomendaciones")}: {row.RECOMENDACIONES}</p>}
+      {row.ID_EVIDENCIA && <p>{say("Evidencia asociada")}: #{row.ID_EVIDENCIA}</p>}
     </li>)}</ul>
+    <a href={apiBaseUrl.replace(/\/$/, "") + ROOT + "/export/followups"}>{say("Exportar seguimientos CSV")}</a>
   </section>;
 }
 
 function Tracking({ data, manage, applicant, busy, perform }) {
   const { say, human, locale } = useAdmissionsLabels();
+  const [enrollmentId, setEnrollmentId] = useState("");
   const alertEnrollments = (data.enrollments ?? []).filter(row => row.ESTADO_PROCESO === "EN_CURSO")
     .map(row => [row.ID_INSCRIPCION, [row.NOMBRE_POSTULANTE, row.NOMBRE_CURSO].filter(Boolean).join(" · ") || "#" + row.ID_INSCRIPCION]);
-  const alerts = data.alerts ?? [], history = data.history ?? [], notices = data.notices ?? [], audit = data.audit ?? [];
+  const belongs = row => !enrollmentId || String(row.ID_INSCRIPCION) === enrollmentId;
+  const alerts = (data.alerts ?? []).filter(belongs), history = (data.history ?? []).filter(belongs);
+  const notices = (data.notices ?? []).filter(belongs), audit = data.audit ?? [];
   return <div className="adm-grid">
-    {!applicant && <Followup data={data} busy={busy} perform={perform} />}
+    <label className="field"><span>{say("Inscripción")}</span>
+      <select value={enrollmentId} onChange={event => setEnrollmentId(event.target.value)}>
+        <option value="">{say("Todas las inscripciones")}</option>
+        {(data.enrollments ?? []).map(row => <option key={row.ID_INSCRIPCION} value={row.ID_INSCRIPCION}>
+          {row.NOMBRE_POSTULANTE} · {row.NOMBRE_CURSO}
+        </option>)}
+      </select>
+    </label>
+    {!applicant && <Followup data={{...data, followups: (data.followups ?? []).filter(belongs)}} busy={busy} perform={perform} />}
     {!applicant && <section className="card adm-card">
       <Heading title={say("Alertas de riesgo")} />
       {manage && alertEnrollments.length > 0 && <details className="adm-row">
         <summary>{say("Registrar alerta de riesgo")}</summary>
         <form className="adm-form" onSubmit={async event => {
-          const form = event.currentTarget, values = formData(event), remaining = textValue(values, "days_remaining");
+          const form = event.currentTarget, values = formData(event);
           if (await perform(() => api("/enrollments/" + Number(values.get("enrollment_id")) + "/alerts", "POST", {
             risk: textValue(values, "risk"), reason: textValue(values, "reason"),
-            days_remaining: remaining === "" ? null : Number(remaining),
           }))) form.reset();
         }}>
           <OptionSelect name="enrollment_id" label={say("Inscripción")} options={alertEnrollments} />
           <OptionSelect name="risk" label={say("Riesgo")} options={["BAJO","MEDIO","ALTO"].map(x => [x, human(x)])} />
           <Field name="reason" label={say("Motivo")} limit={255} />
-          <Field name="days_remaining" label={say("Días restantes")} type="number" min={0} max={36500} step={1} required={false} />
           <button type="submit" className="button button-primary" disabled={busy}>{say("Crear alerta")}</button>
         </form>
       </details>}
@@ -597,6 +651,7 @@ function Tracking({ data, manage, applicant, busy, perform }) {
       {!notices.length && <Empty />}
       <ul className="adm-inline-list">{notices.map(row => <li key={row.ID_NOTIFICACION}>
         <strong>{row.ASUNTO}</strong> <Pill value={row.ESTADO_ENVIO} />
+        {(row.RESULTADO_SMTP || row.RESULTADO_SIMULACION) && <p>{row.RESULTADO_SMTP || row.RESULTADO_SIMULACION}</p>}
         {row.CUERPO && <p>{row.CUERPO}</p>}
       </li>)}</ul>
     </section>}
@@ -714,9 +769,17 @@ export function NativeAdmissions({ onSessionExpired }) {
     <div className="adm-banner">
       <div><h2>{say("Admisiones y cursos preparatorios")}</h2>
         <p>{say("Información académica del sistema de admisiones.")}</p>
+        {data.role === "COORDINADOR" && <p>{say(data.program_scope == null ? "Alcance global" :
+          data.program_scope.length ? "Alcance limitado a programas asignados" : "Sin programas asignados")}</p>}
       </div>
       <Pill value={data.role} />
     </div>
+    {Object.keys(data.indicators ?? {}).length > 0 && <section className="card adm-card">
+      <Heading title={say("Resumen de inscripciones")} />
+      <ul className="adm-inline-list">
+        {Object.entries(data.indicators).map(([status, count]) => <li key={status}><Pill value={status} /> {count}</li>)}
+      </ul>
+    </section>}
     <nav className="adm-nav" aria-label={say("Secciones de admisiones")}>
       {tabs.map(([key, label, Icon]) => <button key={key} type="button" className="button button-light"
         aria-pressed={current === key} onClick={() => setTab(key)}>

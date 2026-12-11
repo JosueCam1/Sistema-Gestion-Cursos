@@ -13,11 +13,15 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
-from sqlalchemy import case, select, true
+from sqlalchemy import func, select, true
 
+from .admissions_classroom import AdmissionClassroom, router as classroom_router
 from .admissions_core import NativeContext, native_actor, store_for
+from .admissions_notices import activity_pending
+from .admissions_signup import router as signup_router
 from .security import current_user, db_session, password_hasher, require_origin
 from .mil22_models import MilLink
+from .whatsapp_models import PilotSection
 
 router = APIRouter(prefix="/admissions", tags=["Admisiones nativas"])
 ctx_dep = Depends(native_actor, scope="function")
@@ -62,13 +66,20 @@ def attachment_view(row, field, kind):
     return row
 
 
-def catalog(conn, t, staff=False, own_enrollments=None):
+def catalog(conn, t, staff=False, own_enrollments=None, programs=None):
     p, v, r, c, a = (t[name] for name in ("PROGRAMAS_MAESTRIA", "CONVOCATORIAS",
                                           "REQUISITOS_PROGRAMA", "CURSOS_PREPARATORIOS", "ACTIVIDADES_CURSO"))
     today = day_now()
     open_calls = select(v.c.ID_CONVOCATORIA).join(p, p.c.ID_PROGRAMA == v.c.ID_PROGRAMA).where(
         v.c.ESTADO == "ACTIVA", v.c.FECHA_INICIO <= today, v.c.FECHA_CIERRE >= today, p.c.ACTIVO == true())
     pq, vq, rq, cq, aq = map(select, (p, v, r, c, a))
+    if programs is not None:
+        calls = select(v.c.ID_CONVOCATORIA).where(v.c.ID_PROGRAMA.in_(programs))
+        pq = pq.where(p.c.ID_PROGRAMA.in_(programs))
+        vq = vq.where(v.c.ID_PROGRAMA.in_(programs))
+        rq = rq.where(r.c.ID_CONVOCATORIA.in_(calls))
+        cq = cq.where(c.c.ID_CONVOCATORIA.in_(calls))
+        aq = aq.where(a.c.ID_CURSO.in_(select(c.c.ID_CURSO).where(c.c.ID_CONVOCATORIA.in_(calls))))
     if not staff:
         pq = pq.where(p.c.ACTIVO == true(), select(v.c.ID_PROGRAMA).where(
             v.c.ID_PROGRAMA == p.c.ID_PROGRAMA, v.c.ID_CONVOCATORIA.in_(open_calls)).exists())
@@ -100,29 +111,79 @@ def public_catalog(request: Request):
 
 def enrollments(ctx, limit=MAX_ROWS):
     e, c, u = (ctx.tables[k] for k in ("INSCRIPCIONES_CURSO", "CURSOS_PREPARATORIOS", "USUARIOS"))
+    calls, programs, followups, activities, evidence = (ctx.tables[k] for k in (
+        "CONVOCATORIAS", "PROGRAMAS_MAESTRIA", "SEGUIMIENTOS_TUTOR", "ACTIVIDADES_CURSO", "EVIDENCIAS_ENTREGA",
+    ))
     assignment = ctx.tables["ASIGNACIONES_TUTOR"]
     tutor = u.alias("tutor_activo")
     r = ctx.tables["ROLES"]
-    active_tutor = (select(assignment.c.ID_ASIGNACION)
+    active_tutor = (select(tutor.c.NOMBRES + " " + tutor.c.APELLIDOS)
         .select_from(assignment.join(tutor, tutor.c.ID_USUARIO == assignment.c.ID_TUTOR)
                      .join(r, r.c.ID_ROL == tutor.c.ID_ROL))
         .where(assignment.c.ID_INSCRIPCION == e.c.ID_INSCRIPCION, assignment.c.ACTIVO == true(),
                tutor.c.ACTIVO == true(), r.c.NOMBRE == "TUTOR")
-        .correlate(e).exists())
+        .correlate(e).order_by(assignment.c.ID_ASIGNACION.desc()).limit(1).scalar_subquery())
+    contact = select(followups).where(followups.c.ID_INSCRIPCION == e.c.ID_INSCRIPCION).correlate(e)
+    if ctx.role == "TUTOR":
+        contact = contact.where(followups.c.ID_TUTOR == ctx.actor_id)
+    latest = contact.order_by(followups.c.FECHA_CONTACTO.desc(), followups.c.HORA_CONTACTO.desc(),
+                              followups.c.ID_SEGUIMIENTO.desc()).limit(1)
+    received = select(func.max(evidence.c.FECHA_CARGA)).where(
+        evidence.c.ID_INSCRIPCION == e.c.ID_INSCRIPCION).correlate(e).scalar_subquery()
+    pending_deadline = select(func.min(activities.c.FECHA_LIMITE)).where(
+        activities.c.ID_CURSO == c.c.ID_CURSO, activity_pending(ctx.tables, activities, e)
+    ).correlate(e, c).scalar_subquery()
     q = (select(e, c.c.NOMBRE.label("NOMBRE_CURSO"),
                 (u.c.NOMBRES + " " + u.c.APELLIDOS).label("NOMBRE_POSTULANTE"),
-                case((active_tutor, 1), else_=0).label("TIENE_TUTOR_ACTIVO"))
+                programs.c.NOMBRE.label("NOMBRE_PROGRAMA"), active_tutor.label("NOMBRE_TUTOR"),
+                c.c.FECHA_LIMITE.label("VENCIMIENTO_CURSO"), pending_deadline.label("PLAZO_PENDIENTE"),
+                contact.with_only_columns(func.count(), maintain_column_froms=True).scalar_subquery().label("NUM_SEGUIMIENTOS"),
+                latest.with_only_columns(followups.c.FECHA_CONTACTO).scalar_subquery().label("ULTIMO_CONTACTO"),
+                latest.with_only_columns(followups.c.SIN_RESPUESTA).scalar_subquery().label("SIN_RESPUESTA"),
+                received.label("ULTIMA_ENTREGA"))
          .select_from(e.join(c, c.c.ID_CURSO == e.c.ID_CURSO)
+                      .join(calls, calls.c.ID_CONVOCATORIA == c.c.ID_CONVOCATORIA)
+                      .join(programs, programs.c.ID_PROGRAMA == calls.c.ID_PROGRAMA)
                       .join(u, u.c.ID_USUARIO == e.c.ID_POSTULANTE))
          .where(ctx.enrollment_scope(e)))
     result = rows(ctx.conn, q, e.c.ID_INSCRIPCION, limit=limit)
+    today = day_now()
+    thresholds = {"RIESGO_INACTIVIDAD_DIAS": 7, "RIESGO_AVANCE_MINIMO": 50, "RIESGO_PLAZO_CERCANO_DIAS": 5}
+    if ctx.role != "POSTULANTE":
+        for key, default in thresholds.items():
+            policy = ctx.row("PARAMETROS_SISTEMA", "CLAVE", key)
+            value = policy["VALOR"].strip() if policy else ""
+            thresholds[key] = int(value) if re.fullmatch(r"[0-9]{1,2}|100", value) else default
     for row in result:
-        row["TIENE_TUTOR_ACTIVO"] = bool(row["TIENE_TUTOR_ACTIVO"])
+        row["TIENE_TUTOR_ACTIVO"] = bool(row["NOMBRE_TUTOR"])
+        deadline = row.pop("VENCIMIENTO_CURSO")
+        row["DIAS_RESTANTES"] = (deadline - today).days
+        pending = row.pop("PLAZO_PENDIENTE")
+        contacts = row.pop("ULTIMO_CONTACTO")
+        received_at = row.pop("ULTIMA_ENTREGA")
+        unanswered = row.pop("SIN_RESPUESTA")
+        if ctx.role == "POSTULANTE":
+            row.pop("NUM_SEGUIMIENTOS")
+        elif row["ESTADO_PROCESO"] == "EN_CURSO":
+            last = max(value for value in (row["FECHA_INSCRIPCION"].date(), contacts,
+                       received_at.date() if received_at else None) if value is not None)
+            conditions = {
+                "Inactividad": (today - last).days >= thresholds["RIESGO_INACTIVIDAD_DIAS"],
+                "Último contacto sin respuesta": unanswered,
+                "Avance por debajo del mínimo": row["PORCENTAJE_AVANCE"] < thresholds["RIESGO_AVANCE_MINIMO"],
+                "Actividad vencida": pending is not None and pending < today,
+                "Plazo próximo": 0 <= (min(pending, deadline) - today).days <= thresholds["RIESGO_PLAZO_CERCANO_DIAS"]
+                if pending else 0 <= row["DIAS_RESTANTES"] <= thresholds["RIESGO_PLAZO_CERCANO_DIAS"],
+            }
+            reasons = [reason for reason, present in conditions.items() if present]
+            row["RIESGO_CALCULADO"] = "ALTO" if conditions["Actividad vencida"] or len(reasons) >= 3 else (
+                "MEDIO" if reasons else "BAJO")
+            row["MOTIVOS_RIESGO"] = reasons
     return result
 
 
 @router.get("/workspace")
-def workspace(ctx: NativeContext = ctx_dep):
+def workspace(ctx: NativeContext = ctx_dep, portal_db=Depends(db_session)):
     t, conn = ctx.tables, ctx.conn
     es = enrollments(ctx)
     e = t["INSCRIPCIONES_CURSO"]
@@ -136,12 +197,18 @@ def workspace(ctx: NativeContext = ctx_dep):
         doc_user, doc_user.c.ID_USUARIO == d.c.ID_POSTULANTE)
     if ctx.role == "POSTULANTE":
         q_docs = q_docs.where(d.c.ID_POSTULANTE == ctx.actor_id)
+    programs = ctx.program_ids
+    if programs is not None:
+        q_docs = q_docs.where(d.c.ID_POSTULANTE.in_(ctx.visible_applicants()))
     docs = [attachment_view(row, "URL_ALMACENAMIENTO", "documents") for row in rows(conn, q_docs, d.c.ID_DOCUMENTO, reverse=True)] if staff or ctx.role == "POSTULANTE" else []
     ev, activity, u = (t[k] for k in ("EVIDENCIAS_ENTREGA", "ACTIVIDADES_CURSO", "USUARIOS"))
-    q_ev = (select(ev, activity.c.TITULO, (u.c.NOMBRES + " " + u.c.APELLIDOS).label("NOMBRE_POSTULANTE"))
+    reviewer = u.alias("reviewer")
+    q_ev = (select(ev, activity.c.TITULO, (u.c.NOMBRES + " " + u.c.APELLIDOS).label("NOMBRE_POSTULANTE"),
+                   (reviewer.c.NOMBRES + " " + reviewer.c.APELLIDOS).label("NOMBRE_REVISOR"))
             .select_from(ev.join(e, e.c.ID_INSCRIPCION == ev.c.ID_INSCRIPCION)
                 .join(activity, (activity.c.ID_ACTIVIDAD == ev.c.ID_ACTIVIDAD) & (activity.c.ID_CURSO == e.c.ID_CURSO))
-                .join(u, u.c.ID_USUARIO == e.c.ID_POSTULANTE))
+                .join(u, u.c.ID_USUARIO == e.c.ID_POSTULANTE)
+                .outerjoin(reviewer, reviewer.c.ID_USUARIO == ev.c.REVISADO_POR))
             .where(ev.c.ID_INSCRIPCION.in_(scoped)))
     evidence = [attachment_view(row, "URL_ARCHIVO", "evidence") for row in rows(conn, q_ev, ev.c.ID_EVIDENCIA, reverse=True)]
     x, f, h, alert, n = (t[k] for k in ("ASIGNACIONES_TUTOR", "SEGUIMIENTOS_TUTOR",
@@ -153,15 +220,20 @@ def workspace(ctx: NativeContext = ctx_dep):
                assignment_role.c.NOMBRE == "TUTOR"))
     if ctx.role == "TUTOR":
         assignment_q = assignment_q.where(x.c.ID_TUTOR == ctx.actor_id)
-    qf = select(f).where(f.c.ID_INSCRIPCION.in_(scoped))
-    if ctx.role == "TUTOR":
-        qf = qf.where(f.c.ID_TUTOR == ctx.actor_id)
+    qf = followup_query(ctx)
     # Applicants see their current status and evidence, not staff case notes or private trace summaries.
     history = rows(conn, select(h).where(h.c.ID_INSCRIPCION.in_(scoped)), h.c.ID_EVENTO, reverse=True) if staff else []
-    not_q = select(n.c.ID_NOTIFICACION, n.c.ID_INSCRIPCION, n.c.TIPO_EVENTO, n.c.ASUNTO,
-                   n.c.ESTADO_ENVIO, n.c.ENVIADO_EN)
+    delivery = t["PORTAL_ENVIO"]
+    smtp, simulation = delivery.alias("smtp"), delivery.alias("simulation")
+    not_q = (select(n.c.ID_NOTIFICACION, n.c.ID_INSCRIPCION, n.c.TIPO_EVENTO, n.c.ASUNTO,
+                    n.c.ESTADO_ENVIO, n.c.ENVIADO_EN, smtp.c.ESTADO.label("RESULTADO_SMTP"),
+                    simulation.c.ESTADO.label("RESULTADO_SIMULACION"))
+             .outerjoin(smtp, (smtp.c.ID_NOTIFICACION == n.c.ID_NOTIFICACION) & (smtp.c.MODO == "SMTP"))
+             .outerjoin(simulation, (simulation.c.ID_NOTIFICACION == n.c.ID_NOTIFICACION) & (simulation.c.MODO == "SIMULACION")))
     if ctx.role == "POSTULANTE":
         not_q = not_q.where(n.c.ID_USUARIO == ctx.actor_id)
+    if programs is not None:
+        not_q = not_q.where(n.c.ID_INSCRIPCION.in_(scoped))
     t_roles = t["ROLES"]
     user_query = select(u.c.ID_USUARIO, u.c.NOMBRES, u.c.APELLIDOS, u.c.EMAIL, u.c.ACTIVO,
                         t_roles.c.NOMBRE.label("ROL")).join(t_roles, u.c.ID_ROL == t_roles.c.ID_ROL)
@@ -170,8 +242,19 @@ def workspace(ctx: NativeContext = ctx_dep):
     # Historical audit JSON and IP addresses may contain free text or personal data and are never returned.
     q_audit = select(audit.c.ID_AUDITORIA, audit.c.ID_USUARIO, audit.c.TABLA_AFECTADA,
                      audit.c.REGISTRO_ID, audit.c.ACCION, audit.c.CREADO_EN)
+    classroom_sections = []
+    if ctx.role == "ADMIN":
+        classroom_sections = [dict(row) for row in portal_db.execute(
+            select(PilotSection.id, PilotSection.subject, PilotSection.section, PilotSection.term)
+            .order_by(PilotSection.subject, PilotSection.section, PilotSection.term).limit(MAX_ROWS)
+        ).mappings()]
+        links = dict(portal_db.execute(select(AdmissionClassroom.admission_id, AdmissionClassroom.section_id).where(
+            AdmissionClassroom.admission_id.in_([row["ID_INSCRIPCION"] for row in es])
+        )).all())
+        for row in es:
+            row["AULA_PARALELO_ID"] = links.get(row["ID_INSCRIPCION"])
     return {
-        "role": ctx.role, "catalog": catalog(conn, t, staff, assigned_active),
+        "role": ctx.role, "program_scope": programs, "catalog": catalog(conn, t, staff, assigned_active, programs),
         "profile": dict(profile) if profile else None, "documents": docs, "enrollments": es,
         "evidence": evidence, "tutors": [pick(row, "ID_USUARIO", "NOMBRES", "APELLIDOS", "ACTIVO") for row in tutors],
         "assignments": rows(conn, assignment_q, x.c.ID_ASIGNACION),
@@ -182,6 +265,10 @@ def workspace(ctx: NativeContext = ctx_dep):
         "configuration": rows(conn, select(configuration), configuration.c.ID_PARAMETRO) if ctx.role == "ADMIN" else [],
         "audit": rows(conn, q_audit, audit.c.ID_AUDITORIA, reverse=True) if ctx.role == "ADMIN" else [],
         "users": rows(conn, user_query, u.c.ID_USUARIO) if ctx.role == "ADMIN" else [],
+        "classroom_sections": classroom_sections,
+        "followup_details_enabled": "PORTAL_SEGUIMIENTO_DETALLE" in t,
+        "indicators": dict(conn.execute(select(e.c.ESTADO_PROCESO, func.count()).where(
+            ctx.enrollment_scope(e)).group_by(e.c.ESTADO_PROCESO)).all()),
     }
 
 
@@ -331,6 +418,7 @@ def download(group: Literal["documents", "evidence"], identifier: int, ctx: Nati
         if not row or (ctx.role == "POSTULANTE" and row["ID_POSTULANTE"] != ctx.actor_id):
             lost()
         owner, pointer = row["ID_POSTULANTE"], row["URL_ALMACENAMIENTO"]
+        ctx.require_applicant(owner)
     else:
         row = ctx.row("EVIDENCIAS_ENTREGA", "ID_EVIDENCIA", identifier)
         if not row:
@@ -405,7 +493,8 @@ def export(ctx: NativeContext = ctx_dep):
     report = StringIO()
     writer = csv.writer(report)
     keys = ["ID_INSCRIPCION", "NOMBRE_POSTULANTE", "NOMBRE_CURSO", "ESTADO_PROCESO",
-            "PORCENTAJE_AVANCE", "CALIFICACION_ACTUAL", "NIVEL_RIESGO"]
+            "PORCENTAJE_AVANCE", "CALIFICACION_ACTUAL", "NIVEL_RIESGO", "NOMBRE_PROGRAMA",
+            "FECHA_INSCRIPCION", "DIAS_RESTANTES", "NOMBRE_TUTOR", "NUM_SEGUIMIENTOS", "RIESGO_CALCULADO"]
     writer.writerow(keys)
     data = enrollments(ctx, limit=10001)
     if len(data) > 10000:
@@ -420,4 +509,8 @@ def export(ctx: NativeContext = ctx_dep):
 
 
 from .admissions_manage import router as manage_router
+from .admissions_reports import followup_query, router as reports_router
 router.include_router(manage_router)
+router.include_router(classroom_router)
+router.include_router(reports_router)
+router.include_router(signup_router)

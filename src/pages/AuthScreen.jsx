@@ -1,12 +1,43 @@
 import { LabelInput } from "../components/ui/LabelInput.jsx";
 import "./AuthScreen.css";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowRight, CheckCircle2, Info, Mail, LockKeyhole, Eye, EyeOff } from "lucide-react";
+import { apiRequest } from "../services/apiClient.js";
 
 export function AuthScreen({ onLogin, notify, connected = false, busy = false, error = "" }) {
   const [view, setView] = useState("login");
   const [showPassword, setShowPassword] = useState(false);
   const [demoRole, setDemoRole] = useState("coordinador");
+  const [signupEnabled, setSignupEnabled] = useState(false);
+  const [signupBusy, setSignupBusy] = useState(false);
+  const [signupMessage, setSignupMessage] = useState("");
+  useEffect(() => {
+    if (!connected) return;
+    const controller = new AbortController();
+    apiRequest("/admissions/signup", {signal: controller.signal})
+      .then(data => setSignupEnabled(data.enabled)).catch(() => {});
+    return () => controller.abort();
+  }, [connected]);
+
+  async function signup(event) {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.currentTarget));
+    const confirming = view === "confirm";
+    setSignupBusy(true);
+    setSignupMessage("");
+    try {
+      await apiRequest("/admissions/signup/" + (confirming ? "confirm" : "request"), {
+        method: "POST", body: JSON.stringify(data), headers: {"Content-Type": "application/json"},
+      });
+      setView(confirming ? "login" : "confirm");
+      setSignupMessage(confirming ? "Cuenta creada. Ya puedes iniciar sesión." :
+        "Si puedes registrar ese correo, recibirás un código de verificación.");
+    } catch (failure) {
+      setSignupMessage(failure.message);
+    } finally {
+      setSignupBusy(false);
+    }
+  }
   function submit(e) {
     e.preventDefault();
     if (connected) { if (!busy) onLogin(e); return; }
@@ -73,7 +104,32 @@ export function AuthScreen({ onLogin, notify, connected = false, busy = false, e
                             : "Te enviaremos instrucciones al correo asociado a tu cuenta."
                 : "Regístrate para iniciar tu proceso de postulación."}
           </p>
-          {connected && view === "recover" ? (
+          {signupMessage && <p role="status">{signupMessage}</p>}
+          {connected && signupEnabled && ["register", "confirm"].includes(view) ? (
+            <form key={view} onSubmit={signup} className="auth-form">
+              {view === "register" ? <LabelInput className="field"><span>Correo electrónico</span>
+                <input type="email" name="email" autoComplete="email" maxLength={150} required />
+              </LabelInput> : <>
+                <LabelInput className="field"><span>Código de verificación</span>
+                  <input name="token" maxLength={1024} autoComplete="one-time-code" required />
+                </LabelInput>
+                <LabelInput className="field"><span>Nombres</span>
+                  <input name="first_name" maxLength={79} autoComplete="given-name" required />
+                </LabelInput>
+                <LabelInput className="field"><span>Apellidos</span>
+                  <input name="last_name" maxLength={80} autoComplete="family-name" required />
+                </LabelInput>
+                <LabelInput className="field"><span>Contraseña</span>
+                  <input name="password" type="password" minLength={12} maxLength={256} autoComplete="new-password" required />
+                </LabelInput>
+              </>}
+              <button type="submit" className="button button-primary button-full" disabled={signupBusy}>
+                {view === "register" ? "Solicitar código" : "Verificar y crear cuenta"}
+              </button>
+              <button type="button" className="button button-light button-full" disabled={signupBusy}
+                onClick={() => { setSignupMessage(""); setView("login"); }}>Volver al inicio de sesión</button>
+            </form>
+          ) : connected && view === "recover" ? (
             <div className="auth-form">
               <p>La recuperación automática aún no está habilitada. Pide a coordinación que restablezca tu acceso.</p>
               <button type="button" className="button button-light button-full"
@@ -147,7 +203,9 @@ export function AuthScreen({ onLogin, notify, connected = false, busy = false, e
               <ArrowRight size={16} />
             </button>
           </form>}
-          {connected ? <p className="auth-demo-note"><Info size={14} /> Usa la cuenta que te asignó coordinación.</p> : <>
+          {connected ? (signupEnabled ? view === "login" && <div className="auth-switch">
+            <button onClick={() => { setSignupMessage(""); setView("register"); }} type="button">Registrarme como postulante</button>
+          </div> : <p className="auth-demo-note"><Info size={14} /> Usa la cuenta que te asignó coordinación.</p>) : <>
           <div className="auth-switch">
             {view === "login" ? (
               <>

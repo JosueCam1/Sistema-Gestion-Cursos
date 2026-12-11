@@ -43,6 +43,10 @@ class Followup(Input):
     notes: ShortNote | None = None
     next_action: Annotated[str, Field(max_length=255)] | None = None
     response: ShortNote | None = None
+    action: Annotated[str, Field(max_length=500)] | None = None
+    commitments: ShortNote | None = None
+    recommendations: ShortNote | None = None
+    evidence_id: Annotated[int, Field(gt=0)] | None = None
     status: Literal["ABIERTO", "EN_SEGUIMIENTO", "RESUELTO", "CRITICO"] = "ABIERTO"
 
 
@@ -117,6 +121,7 @@ def recompute_progress(ctx, enrollment):
 def review_document(id: int, data: DocumentReview, ctx=Depends(native_actor, scope="function")):
     ctx.require(*staff)
     row = found(ctx.row("DOCUMENTOS_PERSONALES", "ID_DOCUMENTO", id))
+    ctx.require_applicant(row["ID_POSTULANTE"])
     if row["ESTADO_VALIDACION"] == data.status:
         return {"id": id, "status": data.status}
     if row["ESTADO_VALIDACION"] != "PENDIENTE":
@@ -191,6 +196,12 @@ def assign_tutor(id: int, data: TutorAssignment, ctx=Depends(native_actor, scope
 def follow_up(id: int, data: Followup, ctx=Depends(native_actor, scope="function")):
     ctx.require("TUTOR")
     enrollment_live(ctx.enrollment(id))
+    if data.action and "PORTAL_SEGUIMIENTO_DETALLE" not in ctx.tables:
+        raise HTTPException(409, "Instala la extensión de detalle de seguimientos.")
+    if data.evidence_id is not None:
+        evidence = found(ctx.row("EVIDENCIAS_ENTREGA", "ID_EVIDENCIA", data.evidence_id))
+        if evidence["ID_INSCRIPCION"] != id:
+            raise HTTPException(404, "La evidencia no pertenece a esta inscripción.")
     now = datetime.now(biz_zone)
     followup = ctx.insert("SEGUIMIENTOS_TUTOR", {
         "ID_INSCRIPCION": id, "ID_TUTOR": ctx.actor_id, "FECHA_CONTACTO": now.date(),
@@ -198,8 +209,13 @@ def follow_up(id: int, data: Followup, ctx=Depends(native_actor, scope="function
         "RESULTADO_CONTACTO": data.result, "OBSERVACIONES": data.notes,
         "PROXIMA_ACCION": data.next_action, "RESPUESTA_POSTULANTE": data.response,
         "SIN_RESPUESTA": not bool(data.response), "ESTADO_CASO": data.status,
+        "COMPROMISOS": data.commitments, "RECOMENDACIONES": data.recommendations,
+        "ID_EVIDENCIA_ASOCIADA": data.evidence_id,
     })
-    ctx.trace(id, "CONTACTO_TUTOR", "Contacto de tutor registrado", MEDIO_UTILIZADO=data.channel,
+    if data.action:
+        ctx.insert("PORTAL_SEGUIMIENTO_DETALLE", {"ID_SEGUIMIENTO": followup, "ACCION": data.action})
+    ctx.trace(id, "CONTACTO_TUTOR", data.action or "Contacto de tutor registrado", MEDIO_UTILIZADO=data.channel,
+              RESULTADO=data.result, RESPUESTA_POSTULANTE=data.response, PROXIMA_ACCION=data.next_action,
               ESTADO_RESULTANTE=data.status)
     ctx.log("SEGUIMIENTOS_TUTOR", followup, "INSERT")
     return {"id": followup}
@@ -233,7 +249,10 @@ def enrollment_status(id: int, data: EnrollmentStatus, ctx=Depends(native_actor,
 @router.post("/enrollments/{id}/alerts")
 def create_alert(id: int, data: RiskAlert, ctx=Depends(native_actor, scope="function")):
     ctx.require(*staff)
-    enrollment_live(ctx.enrollment(id))
+    enrollment = ctx.enrollment(id)
+    enrollment_live(enrollment)
+    course = found(ctx.row("CURSOS_PREPARATORIOS", "ID_CURSO", enrollment["ID_CURSO"]))
+    days_remaining = max(0, (course["FECHA_LIMITE"] - datetime.now(biz_zone).date()).days)
     table = ctx.tables["ALERTAS_RIESGO"]
     duplicate = ctx.conn.execute(select(table.c.ID_ALERTA).where(
         table.c.ID_INSCRIPCION == id, table.c.RESUELTA == false(), table.c.NIVEL_RIESGO == data.risk,
@@ -242,7 +261,7 @@ def create_alert(id: int, data: RiskAlert, ctx=Depends(native_actor, scope="func
     if duplicate is not None:
         return {"id": duplicate}
     alert = ctx.insert("ALERTAS_RIESGO", {"ID_INSCRIPCION": id, "NIVEL_RIESGO": data.risk,
-                       "MOTIVO": data.reason, "DIAS_RESTANTES": data.days_remaining})
+                       "MOTIVO": data.reason, "DIAS_RESTANTES": days_remaining})
     ctx.update("INSCRIPCIONES_CURSO", "ID_INSCRIPCION", id, {"NIVEL_RIESGO": data.risk})
     ctx.trace(id, "ALERTA", "Alerta de riesgo creada", ESTADO_RESULTANTE=data.risk)
     ctx.log("ALERTAS_RIESGO", alert, "INSERT")
@@ -346,6 +365,21 @@ def catalog_mutation(ctx, entity, raw, identifier=None):
     except ValidationError as exc:
         raise HTTPException(422, [{"loc": list(error["loc"]), "msg": error["msg"]}
                                   for error in exc.errors(include_input=False)]) from exc
+    programs = ctx.program_ids
+    if programs is not None:
+        if entity == "programs":
+            program = identifier
+        elif entity == "calls":
+            program = checked["ID_PROGRAMA"]
+        elif entity in {"requirements", "courses"}:
+            call = found(ctx.row("CONVOCATORIAS", "ID_CONVOCATORIA", checked["ID_CONVOCATORIA"]))
+            program = call["ID_PROGRAMA"]
+        else:
+            course = found(ctx.row("CURSOS_PREPARATORIOS", "ID_CURSO", checked["ID_CURSO"]))
+            call = found(ctx.row("CONVOCATORIAS", "ID_CONVOCATORIA", course["ID_CONVOCATORIA"]))
+            program = call["ID_PROGRAMA"]
+        if program not in programs:
+            raise HTTPException(403, "El programa está fuera de tu alcance.")
     if parent:
         parent_table, parent_key = parent
         # Moving an existing evaluation/course can invalidate other relational constraints.
@@ -366,6 +400,7 @@ def catalog_mutation(ctx, entity, raw, identifier=None):
     if identifier is None:
         identifier = ctx.insert(table, checked)
         ctx.log(table, identifier, "INSERT")
+        changes = checked
     else:
         changes = {field: checked[field] for field in raw if checked[field] != prior[field]}
         if changes:
@@ -373,6 +408,13 @@ def catalog_mutation(ctx, entity, raw, identifier=None):
                 changes["ACTUALIZADO_EN"] = datetime.now(timezone.utc).replace(tzinfo=None)
             ctx.update(table, key, identifier, changes)
             ctx.log(table, identifier, "UPDATE", {"campos": sorted(raw)})
+    if entity == "activities" and changes:
+        enrollments = ctx.tables["INSCRIPCIONES_CURSO"]
+        affected = ctx.conn.execute(select(enrollments).where(
+            enrollments.c.ID_CURSO == checked["ID_CURSO"], enrollments.c.ESTADO_PROCESO == "EN_CURSO"
+        )).mappings().all()
+        for enrollment in affected:
+            recompute_progress(ctx, enrollment)
     return {"id": identifier}
 
 

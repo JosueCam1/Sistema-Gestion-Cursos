@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 import json
+import re
 from os import environ
 from smtplib import SMTPException
 
@@ -13,24 +14,48 @@ from .academic_email import SMTPConfig, mailbox
 from .admissions_core import AdmissionsStore
 
 MILESTONES = (15, 10, 5, 3, 1)
+ACTIVITY_EVENT = re.compile(r"ACT_(\d+)_(15|10|5|3|1)D_(\d{8})")
 
 
 def now_utc():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def activity_pending(t, activity, enrollment):
+    evidence = t["EVIDENCIAS_ENTREGA"]
+    return ~select(evidence.c.ID_EVIDENCIA).where(
+        evidence.c.ID_ACTIVIDAD == activity.c.ID_ACTIVIDAD,
+        evidence.c.ID_INSCRIPCION == enrollment.c.ID_INSCRIPCION,
+        evidence.c.ESTADO_REVISION.in_(("PENDIENTE", "APROBADA")),
+    ).exists()
+
+
 def enqueue_deadlines(conn, t, today):
-    """One reminder per enrollment, milestone, and due date; no contact fields read."""
+    """Enqueue course and activity reminders from the current deadlines."""
     e, c, p, n = (t[k] for k in ("INSCRIPCIONES_CURSO", "CURSOS_PREPARATORIOS", "USUARIOS", "NOTIFICACIONES_ENVIADAS"))
     dates = [today + timedelta(days=days) for days in MILESTONES]
     entries = conn.execute(select(e.c.ID_INSCRIPCION, e.c.ID_POSTULANTE, c.c.FECHA_LIMITE)
         .select_from(e.join(c, c.c.ID_CURSO == e.c.ID_CURSO).join(p, p.c.ID_USUARIO == e.c.ID_POSTULANTE))
         .where(e.c.ESTADO_PROCESO == "EN_CURSO", c.c.ACTIVO == true(), p.c.ACTIVO == true(),
                c.c.FECHA_LIMITE.in_(dates))).all()
-    count = 0
+    activity = t["ACTIVIDADES_CURSO"]
+    activity_entries = conn.execute(select(
+        e.c.ID_INSCRIPCION, e.c.ID_POSTULANTE, activity.c.FECHA_LIMITE, activity.c.ID_ACTIVIDAD
+    ).select_from(e.join(c, c.c.ID_CURSO == e.c.ID_CURSO)
+                  .join(p, p.c.ID_USUARIO == e.c.ID_POSTULANTE)
+                  .join(activity, activity.c.ID_CURSO == c.c.ID_CURSO)).where(
+        e.c.ESTADO_PROCESO == "EN_CURSO", c.c.ACTIVO == true(), p.c.ACTIVO == true(),
+        activity.c.FECHA_LIMITE.in_(dates), activity_pending(t, activity, e),
+    )).all()
+    reminders = []
     for eid, owner, deadline in entries:
         days = (deadline - today).days
-        event = f"VENCIMIENTO_{days}D_{deadline:%Y%m%d}"
+        reminders.append((eid, owner, f"VENCIMIENTO_{days}D_{deadline:%Y%m%d}"))
+    for eid, owner, deadline, aid in activity_entries:
+        days = (deadline - today).days
+        reminders.append((eid, owner, f"ACT_{aid}_{days}D_{deadline:%Y%m%d}"))
+    count = 0
+    for eid, owner, event in reminders:
         if conn.scalar(select(n.c.ID_NOTIFICACION).where(n.c.ID_INSCRIPCION == eid,
             n.c.ID_USUARIO == owner, n.c.TIPO_EVENTO == event).limit(1)) is not None:
             continue
@@ -38,6 +63,19 @@ def enqueue_deadlines(conn, t, today):
                                       ASUNTO="Recordatorio de admisiones", ESTADO_ENVIO="PENDIENTE"))
         count += 1
     return count
+
+
+def current_activity_reminder(conn, t, owner):
+    match = ACTIVITY_EVENT.fullmatch(owner.TIPO_EVENTO)
+    if not match or owner.ESTADO_PROCESO != "EN_CURSO" or not owner.CURSO_ACTIVO:
+        return False
+    activity, enrollment = t["ACTIVIDADES_CURSO"], t["INSCRIPCIONES_CURSO"]
+    deadline = conn.scalar(select(activity.c.FECHA_LIMITE).join(
+        enrollment, enrollment.c.ID_CURSO == activity.c.ID_CURSO
+    ).where(activity.c.ID_ACTIVIDAD == int(match[1]), enrollment.c.ID_INSCRIPCION == owner.ID_INSCRIPCION,
+            activity_pending(t, activity, enrollment)))
+    today = datetime.now(timezone(timedelta(hours=-5))).date()
+    return bool(deadline and deadline >= today and deadline.strftime("%Y%m%d") == match[3])
 
 
 def process(store, allowlist, send=None, limit=100, *, allow_all=False):
@@ -77,9 +115,11 @@ def process(store, allowlist, send=None, limit=100, *, allow_all=False):
                                  .outerjoin(e, e.c.ID_INSCRIPCION == n.c.ID_INSCRIPCION)
                                  .outerjoin(c, c.c.ID_CURSO == e.c.ID_CURSO))
                     .where(n.c.ID_NOTIFICACION == identifier)).one_or_none()
+                stale_activity = (owner and owner.TIPO_EVENTO.startswith("ACT_")
+                                  and not current_activity_reminder(conn, t, owner))
             address = mailbox(owner.EMAIL) if owner and owner.EMAIL else None
             if (not owner or not owner.ACTIVO or not address or
-                (not allow_all and address.casefold() not in allowlist) or
+                (not allow_all and address.casefold() not in allowlist) or stale_activity or
                 (owner.ID_INSCRIPCION is not None and owner.ID_POSTULANTE != owner.ID_USUARIO) or
                 (owner.TIPO_EVENTO.startswith("VENCIMIENTO_") and (owner.ESTADO_PROCESO != "EN_CURSO"
                     or not owner.CURSO_ACTIVO or not owner.FECHA_LIMITE

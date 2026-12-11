@@ -79,3 +79,31 @@ probar el DDL y las operaciones en **SQL Server**, acordar políticas operativas
 de documentos e identidad y validar SMTP/Meta con números de prueba antes
 de habilitar el sistema real. El reporte implementado es CSV, no PDF/Excel
 nativo. Las pruebas automatizadas usan una adaptación del DDL a SQLite.
+# Alcance, aula y reportes
+
+- En **Admisiones → Configuración**, Administración puede crear el parámetro
+  `COORDINACION_PROGRAMAS_<ID_USUARIO>` con los IDs nativos de programa separados por coma.
+  Un parámetro ausente o el valor `GLOBAL` conserva el alcance anterior. Un valor inválido
+  deja ese coordinador sin programas. Los documentos previos a la primera inscripción
+  los atiende Administración o una cuenta con alcance global.
+- Ejecuta `python -m alembic upgrade head` en el backend. En **Inscripciones**,
+  Administración puede elegir un paralelo para una inscripción aprobada de un postulante activo
+  y vinculado. El paso habilita el acceso académico y registra la matrícula del paralelo elegido.
+  Repetirlo conserva una sola matrícula. Retirar el vínculo elimina la matrícula creada por este paso
+  y conserva los accesos y matrículas que ya existían.
+- Vuelve a ejecutar `portal_adjuntos.sql` en la base nativa para habilitar la acción explícita
+  en los seguimientos. El script es aditivo. Los compromisos, recomendaciones y la evidencia
+  asociada se guardan en los campos existentes de `SEGUIMIENTOS_TUTOR`.
+- El riesgo calculado usa las fechas de Ecuador y tres parámetros de configuración opcionales:
+  `RIESGO_INACTIVIDAD_DIAS` (7), `RIESGO_AVANCE_MINIMO` (50) y
+  `RIESGO_PLAZO_CERCANO_DIAS` (5). Una actividad vencida o tres señales activas dan riesgo alto.
+  Una o dos señales dan riesgo medio. El riesgo de una alerta manual se conserva por separado.
+- Los recordatorios de curso siguen disponibles. También se encolan recordatorios para actividades
+  pendientes a 15, 10, 5, 3 y 1 días. El procesamiento usa la inscripción, el destinatario,
+  la actividad, el hito y la fecha para reconocer un aviso ya encolado.
+- Para habilitar el autorregistro, configura un secreto aleatorio de al menos 32 caracteres en
+  `ADMISSIONS_SIGNUP_SECRET` y habilita el correo SMTP. El código de verificación vence en
+  20 minutos. La cuenta se crea con acceso a Admisiones y el correo de registro completado se
+  procesa con el trabajador de Admisiones (`ACADEMIC_EMAIL_NATIVE_ENABLED=true`).
+- **Inscripciones** contiene la matriz CSV y el PDF individual. **Seguimiento** permite filtrar
+  contactos, eventos y estados de envío por inscripción y descargar el detalle CSV.
