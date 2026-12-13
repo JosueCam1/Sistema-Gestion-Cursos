@@ -1,4 +1,4 @@
-"""Process the native notices; dry/simulation by default, no messages sent by tests."""
+﻿"""Process the native notices; dry/simulation by default, no messages sent by tests."""
 import argparse
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -20,22 +20,74 @@ def now_utc():
 
 
 def enqueue_deadlines(conn, t, today):
-    """One reminder per enrollment, milestone, and due date; no contact fields read."""
-    e, c, p, n = (t[k] for k in ("INSCRIPCIONES_CURSO", "CURSOS_PREPARATORIOS", "USUARIOS", "NOTIFICACIONES_ENVIADAS"))
+    """Encola recordatorios a 15, 10, 5, 3 y 1 días del vencimiento de cada actividad pendiente.
+    Evita duplicados por (ID_INSCRIPCION, ID_USUARIO, TIPO_EVENTO) incluso si se repite el procesamiento.
+    """
+    e, c, a, ev, p, n = (
+        t[k] for k in (
+            "INSCRIPCIONES_CURSO", "CURSOS_PREPARATORIOS", "ACTIVIDADES_CURSO",
+            "EVIDENCIAS_ENTREGA", "USUARIOS", "NOTIFICACIONES_ENVIADAS"
+        )
+    )
     dates = [today + timedelta(days=days) for days in MILESTONES]
-    entries = conn.execute(select(e.c.ID_INSCRIPCION, e.c.ID_POSTULANTE, c.c.FECHA_LIMITE)
-        .select_from(e.join(c, c.c.ID_CURSO == e.c.ID_CURSO).join(p, p.c.ID_USUARIO == e.c.ID_POSTULANTE))
-        .where(e.c.ESTADO_PROCESO == "EN_CURSO", c.c.ACTIVO == true(), p.c.ACTIVO == true(),
-               c.c.FECHA_LIMITE.in_(dates))).all()
+
+    already_submitted = select(ev.c.ID_EVIDENCIA).where(
+        ev.c.ID_INSCRIPCION == e.c.ID_INSCRIPCION,
+        ev.c.ID_ACTIVIDAD == a.c.ID_ACTIVIDAD,
+        ev.c.ESTADO_REVISION.in_(("PENDIENTE", "APROBADA")),
+    ).exists()
+
+    entries = conn.execute(
+        select(
+            e.c.ID_INSCRIPCION,
+            e.c.ID_POSTULANTE,
+            a.c.ID_ACTIVIDAD,
+            a.c.TITULO,
+            a.c.FECHA_LIMITE,
+            c.c.NOMBRE.label("CURSO_NOMBRE"),
+        )
+        .select_from(
+            e.join(c, c.c.ID_CURSO == e.c.ID_CURSO)
+             .join(a, a.c.ID_CURSO == c.c.ID_CURSO)
+             .join(p, p.c.ID_USUARIO == e.c.ID_POSTULANTE)
+        )
+        .where(
+            e.c.ESTADO_PROCESO == "EN_CURSO",
+            c.c.ACTIVO == true(),
+            p.c.ACTIVO == true(),
+            a.c.FECHA_LIMITE.in_(dates),
+            ~already_submitted,
+        )
+    ).all()
+
     count = 0
-    for eid, owner, deadline in entries:
+    for eid, owner, act_id, title, deadline, course_name in entries:
         days = (deadline - today).days
-        event = f"VENCIMIENTO_{days}D_{deadline:%Y%m%d}"
-        if conn.scalar(select(n.c.ID_NOTIFICACION).where(n.c.ID_INSCRIPCION == eid,
-            n.c.ID_USUARIO == owner, n.c.TIPO_EVENTO == event).limit(1)) is not None:
+        event = f"VENCIMIENTO_ACT_{act_id}_{days}D_{deadline:%Y%m%d}"
+        duplicate = conn.scalar(
+            select(n.c.ID_NOTIFICACION).where(
+                n.c.ID_INSCRIPCION == eid,
+                n.c.ID_USUARIO == owner,
+                n.c.TIPO_EVENTO == event,
+            ).limit(1)
+        )
+        if duplicate is not None:
             continue
-        conn.execute(n.insert().values(ID_USUARIO=owner, ID_INSCRIPCION=eid, TIPO_EVENTO=event,
-                                      ASUNTO="Recordatorio de admisiones", ESTADO_ENVIO="PENDIENTE"))
+        subject = f"Recordatorio ({days} día{'s' if days != 1 else ''}): {title}"[:200]
+        body = (
+            f"La actividad '{title}' del curso '{course_name}' vence el {deadline:%d/%m/%Y} "
+            f"(faltan {days} día{'s' if days != 1 else ''}). Ingresa al portal para cargar tu evidencia."
+        )
+        conn.execute(
+            n.insert().values(
+                ID_USUARIO=owner,
+                ID_INSCRIPCION=eid,
+                TIPO_EVENTO=event,
+                ASUNTO=subject,
+                CUERPO=body,
+                ESTADO_ENVIO="PENDIENTE",
+            )
+        )
         count += 1
     return count
 
@@ -70,7 +122,7 @@ def process(store, allowlist, send=None, limit=100, *, allow_all=False):
         final = "SIMULADO"
         if send:
             with store.engine.connect() as conn:
-                owner = conn.execute(select(u.c.EMAIL, u.c.ACTIVO, n.c.TIPO_EVENTO,
+                owner = conn.execute(select(u.c.EMAIL, u.c.ACTIVO, n.c.TIPO_EVENTO, n.c.ASUNTO, n.c.CUERPO,
                     n.c.ID_INSCRIPCION, e.c.ID_POSTULANTE, e.c.ESTADO_PROCESO,
                     c.c.FECHA_LIMITE, c.c.ACTIVO.label("CURSO_ACTIVO"), n.c.ID_USUARIO)
                     .select_from(n.join(u, u.c.ID_USUARIO == n.c.ID_USUARIO)
@@ -78,18 +130,30 @@ def process(store, allowlist, send=None, limit=100, *, allow_all=False):
                                  .outerjoin(c, c.c.ID_CURSO == e.c.ID_CURSO))
                     .where(n.c.ID_NOTIFICACION == identifier)).one_or_none()
             address = mailbox(owner.EMAIL) if owner and owner.EMAIL else None
+            today = datetime.now(timezone(timedelta(hours=-5))).date()
+            invalid_deadline = False
+            if owner and owner.TIPO_EVENTO.startswith("VENCIMIENTO_"):
+                due_str = owner.TIPO_EVENTO.rsplit("_", 1)[-1]
+                try:
+                    due_date = datetime.strptime(due_str, "%Y%m%d").date()
+                except ValueError:
+                    due_date = None
+                invalid_deadline = (
+                    owner.ESTADO_PROCESO != "EN_CURSO"
+                    or not owner.CURSO_ACTIVO
+                    or due_date is None
+                    or due_date < today
+                )
             if (not owner or not owner.ACTIVO or not address or
                 (not allow_all and address.casefold() not in allowlist) or
                 (owner.ID_INSCRIPCION is not None and owner.ID_POSTULANTE != owner.ID_USUARIO) or
-                (owner.TIPO_EVENTO.startswith("VENCIMIENTO_") and (owner.ESTADO_PROCESO != "EN_CURSO"
-                    or not owner.CURSO_ACTIVO or not owner.FECHA_LIMITE
-                    or not owner.TIPO_EVENTO.endswith(f"_{owner.FECHA_LIMITE:%Y%m%d}")
-                    or owner.FECHA_LIMITE < datetime.now(timezone(timedelta(hours=-5))).date()))):
+                invalid_deadline):
                 final = "ERROR"
             else:
+                subject = (owner.ASUNTO if owner.CUERPO else None) or "Aviso de admisiones"
+                body = owner.CUERPO or "Tienes una actualización. Inicia sesión en el portal oficial para consultarla."
                 try:
-                    accepted = send(address, "Aviso de admisiones",
-                                    "Tienes una actualización. Inicia sesión en el portal oficial para consultarla.")
+                    accepted = send(address, subject, body)
                 except (OSError, SMTPException, ValueError):
                     final = "INCIERTO"
                 else:
@@ -135,3 +199,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
