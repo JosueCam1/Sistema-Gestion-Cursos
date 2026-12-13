@@ -17,7 +17,7 @@ def process_cycle(engine, store, send, native_enabled=False, settings=None):
     with Session(engine) as db:
         academic = {"queued": enqueue_deadlines(db, today), "processed": process_pending(db, send, store)}
     native = None
-    if native_enabled:
+    if native_enabled and store is not None:
         with store.engine.begin() as conn:
             queued = admissions_notices.enqueue_deadlines(conn, store.tables, today)
         native = {"queued": queued, "processed": admissions_notices.process(
@@ -46,7 +46,6 @@ def main():
                         logging.info("Correo %s (%s), nuevos %d, estados %s",
                                      channel, mode, batch["queued"], batch["processed"])
             except Exception as error:
-                # Provider/DB exceptions may include addresses or credentials.
                 logging.error("Falló el procesamiento de correo (%s).", type(error).__name__)
             sleep(30)
     except KeyboardInterrupt:
