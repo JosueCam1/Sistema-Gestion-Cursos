@@ -1,14 +1,14 @@
 import { MetricCard } from "../../components/coordinator/MetricCard.jsx";
 import { Pill, TableWrap } from "../../components/ui.jsx";
 
-export function ExecutiveDashboardPage({ actions }) {
+export function ExecutiveDashboardPage({ actions, data }) {
   return (
       <div className="page-grid reference-grid">
         <section className="primary-column">
           <article className="reference-panel">
             <header className="reference-panel-head">
               <h1>Panel ejecutivo</h1>
-              <p>Coordinador · Convocatoria 2026-II · datos de ejemplo</p>
+              <p>{data ? "Coordinador · Admisiones" : "Coordinador · Convocatoria 2026-II · datos de ejemplo"}</p>
             </header>
             <section
               className="reference-section"
@@ -24,25 +24,25 @@ export function ExecutiveDashboardPage({ actions }) {
               <div className="reference-stats">
                 <MetricCard
                   label="Postulantes"
-                  value={412}
+                  value={data?.students ?? 412}
                   tone="neutral"
                   onClick={() => actions.navigate("postulantes")}
                 />
                 <MetricCard
                   label="Aprobados"
-                  value={96}
-                  tone={96 / 412 >= 0.2 ? "success" : "warning"}
+                  value={data?.approved ?? 96}
+                  tone={(data?.approved ?? 96) / (data?.students ?? 412) >= 0.2 ? "success" : "warning"}
                   onClick={() => actions.navigate("postulantes")}
                 />
                 <MetricCard
                   label="En riesgo"
-                  value={47}
-                  tone={47 / 412 >= 0.1 ? "danger" : "warning"}
+                  value={data?.atRisk ?? 47}
+                  tone={(data?.atRisk ?? 47) / (data?.students ?? 412) >= 0.1 ? "danger" : "warning"}
                   onClick={() => actions.navigate("alertas")}
                 />
                 <MetricCard
                   label="Cumplimiento"
-                  value="68%"
+                  value={data ? `${data.progress}%` : "68%"}
                   tone="neutral"
                   onClick={() => actions.navigate("programas")}
                 />
@@ -50,25 +50,25 @@ export function ExecutiveDashboardPage({ actions }) {
               <div className="reference-stats reference-stats-secondary">
                 <MetricCard
                   label="Cursos activos"
-                  value={14}
+                  value={data?.courses ?? 14}
                   tone="neutral"
                   onClick={() => actions.navigate("cursos")}
                 />
                 <MetricCard
                   label="Actividades pendientes"
-                  value="1.208"
+                  value={data?.pending ?? "1.208"}
                   tone="neutral"
                   onClick={() => actions.navigate("cursos")}
                 />
                 <MetricCard
                   label="Seguimientos"
-                  value={735}
+                  value={data?.followups ?? 735}
                   tone="neutral"
                   onClick={() => actions.navigate("seguimiento")}
                 />
                 <MetricCard
                   label="Sin respuesta"
-                  value={64}
+                  value={data?.unanswered ?? 64}
                   tone="warning"
                   onClick={() => actions.navigate("seguimiento")}
                 />
@@ -84,7 +84,7 @@ export function ExecutiveDashboardPage({ actions }) {
                 <small>Cumplimiento por programa · clic para administrar</small>
               </div>
               <div className="reference-programs">
-                {[
+                {(data?.programs ?? [
                   {
                     name: "MBA",
                     students: 118,
@@ -113,8 +113,8 @@ export function ExecutiveDashboardPage({ actions }) {
                     completed: 74,
                     color: "#087548",
                   },
-                ].map((program) => {
-                  const progress = Math.round(
+                ]).map((program) => {
+                  const progress = program.progress ?? Math.round(
                     (program.completed / program.students) * 100,
                   );
                   return (
@@ -166,7 +166,7 @@ export function ExecutiveDashboardPage({ actions }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {[
+                  {(data?.attention ?? [
                     ["Ana Lucía Paredes", "MBA", "42%", 3, "M. Torres", "Alto"],
                     ["Diego Salazar", "Software", "38%", 5, "C. Vega", "Alto"],
                     [
@@ -177,8 +177,8 @@ export function ExecutiveDashboardPage({ actions }) {
                       "M. Torres",
                       "Medio",
                     ],
-                  ].map((row) => (
-                    <tr key={row[0]}>
+                  ]).map((row, index) => (
+                    <tr key={index}>
                       <th scope="row">{row[0]}</th>
                       <td>{row[1]}</td>
                       <td>{row[2]}</td>
@@ -208,11 +208,11 @@ export function ExecutiveDashboardPage({ actions }) {
                 <h3>Semáforo de riesgo</h3>
               </div>
               <div className="reference-risk-chips">
-                {[
+                {(data?.risks ?? [
                   ["Alto", 11, "high"],
                   ["Medio", 36, "medium"],
                   ["Bajo", 365, "low"],
-                ].map(([label, count, tone]) => (
+                ]).map(([label, count, tone]) => (
                   <button
                     key={label}
                     className={"reference-risk-chip " + tone}
@@ -230,13 +230,13 @@ export function ExecutiveDashboardPage({ actions }) {
                 <h3>Vencimientos próximos</h3>
               </div>
               <div className="reference-deadlines">
-                {[
+                {(data?.deadlines ?? [
                   [15, 40, "neutral"],
                   [10, 28, "neutral"],
                   [5, 17, "warning"],
                   [3, 9, "danger"],
                   [1, 4, "danger"],
-                ].map(([days, count, tone]) => (
+                ]).map(([days, count, tone]) => (
                   <button
                     className={"reference-deadline " + tone}
                     key={days}
@@ -285,7 +285,7 @@ export function ExecutiveDashboardPage({ actions }) {
                     )
                   }
                 >
-                  Enviar recordatorio masivo
+                  {data ? "Ver recordatorios" : "Enviar recordatorio masivo"}
                 </button>
                 <button
                   type="button"
@@ -319,7 +319,7 @@ export function ExecutiveDashboardPage({ actions }) {
                   Reasignar tutores
                 </button>
                 <button type="button" onClick={actions.exportCsv}>
-                  Exportar matriz (Excel / PDF)
+                  {data ? "Exportar matriz CSV" : "Exportar matriz (Excel / PDF)"}
                 </button>
                 <button
                   type="button"
@@ -335,9 +335,11 @@ export function ExecutiveDashboardPage({ actions }) {
                 <h3>Actividad reciente</h3>
               </div>
               <ul className="reference-activity">
-                <li>Evidencia aprobada, D. Salazar</li>
-                <li>Alerta de 3 días enviada a 9 postulantes</li>
-                <li>A. Paredes pasa a riesgo alto</li>
+                {data ? data.history.map(event => <li key={event.ID_EVENTO}>{event.ACCION_REALIZADA}</li>) : <>
+                  <li>Evidencia aprobada, D. Salazar</li>
+                  <li>Alerta de 3 días enviada a 9 postulantes</li>
+                  <li>A. Paredes pasa a riesgo alto</li>
+                </>}
               </ul>
             </section>
           </section>

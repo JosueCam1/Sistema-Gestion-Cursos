@@ -1,4 +1,3 @@
-import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useMemo, useState } from "react";
 import { Check, Plus } from "lucide-react";
 import { Screen, Section, SidePanel, Status, Toggle } from "../../components/board/BoardPrimitives.jsx";
@@ -16,33 +15,47 @@ const initialActivities = [
 ];
 const availableCourses = ["Estadística", "Lectura académica", "Metodología de investigación"];
 
-export function ApplicantCoursesPage({ notify, actions }) {
-  const [courses, setCourses] = useState(initialCourses);
-  const [activities] = useState(initialActivities);
+export function ApplicantCoursesPage({ notify, actions, portalCourses, portalActivities, portalChoices, onEnroll }) {
+  const [demoCourses, setCourses] = useState(initialCourses);
+  const courses = portalCourses ?? demoCourses;
+  const activities = portalActivities ?? initialActivities;
   const [selectedCourse, setSelectedCourse] = useState("todos");
-  const [enrollCourse, setEnrollCourse] = useState(availableCourses[0]);
+  const [enrollCourse, setEnrollCourse] = useState("");
+  const [busy, setBusy] = useState(false);
   const [requirements, setRequirements] = useState([true, false, true]);
   const enrolledNames = new Set(courses.map((item) => item.name));
-  const choices = availableCourses.filter((name) => !enrolledNames.has(name));
+  const choices = portalChoices ?? availableCourses.filter(name => !enrolledNames.has(name)).map(name => ({id: name, name}));
+  const enrollment = choices.find(course => String(course.id) === enrollCourse) ?? choices[0];
   const visibleActivities = useMemo(() => selectedCourse === "todos" ? activities : activities.filter((item) => item.course === selectedCourse), [activities, selectedCourse]);
-  const enroll = () => {
-    if (!enrollCourse || enrolledNames.has(enrollCourse)) return notify("Selecciona un curso disponible para inscribirte.");
-    const newCourse = { id: `course-${Date.now()}`, name: enrollCourse, progress: 0, completed: 0, total: 3, program: "Ing. de Software", color: palette[courses.length % palette.length] };
+  const enroll = async () => {
+    if (!enrollment) return notify("Selecciona un curso disponible para inscribirte.");
+    if (onEnroll) {
+      setBusy(true);
+      try {
+        await onEnroll(enrollment.id);
+        setSelectedCourse(enrollment.id);
+        notify("Inscripción registrada.");
+      } catch (error) { notify(error.message); }
+      finally { setBusy(false); }
+      return;
+    }
+    const newCourse = { id: `course-${Date.now()}`, name: enrollment.name, progress: 0, completed: 0, total: 3, program: "Ing. de Software", color: palette[courses.length % palette.length] };
     setCourses((current) => [...current, newCourse]);
     setSelectedCourse(newCourse.id);
-    notify(`Solicitud de inscripción a ${enrollCourse} registrada localmente.`);
+    notify(`Solicitud de inscripción a ${enrollment.name} registrada localmente.`);
   };
 
   return (
-    <Screen className="reference-applicant-courses" title="Mis cursos preparatorios" subtitle="Maestría en Ingeniería de Software · 2026-II" aside={
+    <Screen className="reference-applicant-courses" title="Mis cursos preparatorios" subtitle={portalCourses ? "Inscripciones de Admisiones" : "Maestría en Ingeniería de Software · 2026-II"} aside={
       <SidePanel title="Inscripción" subtitle="Programa y curso">
         <Section marker="A" title="Inscribirme">
-          <LabelInput className="reference-board-field">Programa de maestría<input value="Ing. de Software" readOnly /></LabelInput>
-          <LabelInput className="reference-board-field applicant-course-enroll-field">Curso preparatorio asignado<select value={enrollCourse} onChange={(event) => setEnrollCourse(event.target.value)}>{choices.length ? choices.map((name) => <option key={name}>{name}</option>) : <option value="">No hay cursos disponibles</option>}</select></LabelInput>
-          <button type="button" className="reference-board-primary-action applicant-enroll-button" onClick={enroll}><Plus size={16} /> Inscribirme a otro curso</button>
+          <label className="reference-board-field">Programa de maestría<input value={portalChoices ? enrollment?.program ?? "" : "Ing. de Software"} readOnly /></label>
+          <label className="reference-board-field applicant-course-enroll-field">Curso preparatorio asignado<select value={enrollment?.id ?? ""} onChange={(event) => setEnrollCourse(event.target.value)}>{choices.length ? choices.map(course => <option key={course.id} value={course.id}>{course.name}</option>) : <option value="">No hay cursos disponibles</option>}</select></label>
+          <button type="button" className="reference-board-primary-action applicant-enroll-button" disabled={busy || !enrollment} onClick={enroll}><Plus size={16} /> Inscribirme a otro curso</button>
         </Section>
         <Section marker="B" title="Requisitos de aprobación">
-          {["Evidencias aprobadas", "Proyectos entregados", "Documentos personales completos"].map((label, index) => <Toggle key={label} label={label} checked={requirements[index]} onChange={() => setRequirements((current) => current.map((value, i) => i === index ? !value : value))} />)}
+          {portalChoices ? <p>Admisiones valida los requisitos de cada convocatoria al registrar la inscripción.</p> :
+            ["Evidencias aprobadas", "Proyectos entregados", "Documentos personales completos"].map((label, index) => <Toggle key={label} label={label} checked={requirements[index]} onChange={() => setRequirements((current) => current.map((value, i) => i === index ? !value : value))} />)}
         </Section>
       </SidePanel>
     }>
@@ -53,6 +66,7 @@ export function ApplicantCoursesPage({ notify, actions }) {
             <span className="applicant-course-card-copy"><b>{course.name}</b><small>{course.completed} de {course.total} actividades</small><span className="applicant-course-progress"><i style={{ width: `${course.progress}%` }} /></span></span>
           </button>)}
         </div>
+        {courses.length === 0 && <p className="applicant-empty-state">Aún no tienes cursos inscritos.</p>}
       </Section>
       <Section marker="2" title="Actividades pendientes" hint="Ordenadas por fecha">
         <div className="reference-board-table-wrap">

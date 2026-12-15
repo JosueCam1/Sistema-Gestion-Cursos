@@ -1,5 +1,3 @@
-import { SearchTrigger } from "./components/ui/Search.jsx";
-import { LabelInput } from "./components/ui/LabelInput.jsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
@@ -94,6 +92,11 @@ import { ApplicantPage } from "./pages/applicant.jsx";
 import { TutorPage } from "./pages/tutor.jsx";
 import { AdminPage } from "./pages/admin.jsx";
 import { AccountProfilePage } from "./pages/AccountProfilePage.jsx";
+import { NativeAdmissions } from "./pages/NativeAdmissions.jsx";
+import { WhatsAppPilot } from "./pages/WhatsAppPilot.jsx";
+import { apiRequest } from "./services/apiClient.js";
+import { AcademicWorkspace } from "./pages/AcademicWorkspace.jsx";
+import { portalApi } from "./services/portalApi.js";
 
 const roleNames = {
   coordinador: "Coordinador",
@@ -360,9 +363,136 @@ function ApplicantDetailDialog({ refElement, applicant, onClose }) {
     </dialog>
   );
 }
-export default function App() {
-  const [role, setRole] = useState("coordinador"),
-    [route, setRoute] = useState("panel"),
+const nativeOperations = {
+  programas: "Gestionar programas y convocatorias", cursos: "Gestionar cursos y actividades",
+  postulantes: "Revisar inscripciones y evidencias", seguimiento: "Consultar seguimientos",
+  alertas: "Consultar alertas y avisos", reportes: "Descargar reportes", auditoria: "Consultar trazabilidad",
+  ajustes: "Gestionar requisitos y convocatorias", avance: "Consultar mi avance y expediente",
+  "mis-cursos": "Inscribirme y consultar mis cursos", evidencias: "Cargar y consultar mis evidencias",
+  plazos: "Consultar mis vencimientos", avisos: "Consultar mis avisos", "mi-tutor": "Consultar mi tutor",
+  "tutor-postulantes": "Abrir postulantes asignados", "tutor-seguimiento": "Registrar seguimiento",
+  agenda: "Consultar plazos", "tutor-alertas": "Consultar alertas", "tutor-reportes": "Descargar mis reportes",
+};
+const noraEnabled = import.meta.env.VITE_WHATSAPP_PILOT === "true";
+const courseColors = ["teal", "violet", "magenta", "green"];
+
+function applicantData(data) {
+  const catalog = data.catalog;
+  const enrolled = new Set(data.enrollments.map(row => row.ID_CURSO));
+  const courseNames = new Map(data.enrollments.map(row => [row.ID_CURSO, row.NOMBRE_CURSO]));
+  const today = new Intl.DateTimeFormat("en-CA", {timeZone: "America/Guayaquil"}).format(new Date());
+  const pending = catalog.activities.filter(activity =>
+    data.enrollments.some(row => row.ID_CURSO === activity.ID_CURSO && row.ESTADO_PROCESO === "EN_CURSO") &&
+    !data.evidence.some(row => row.ID_ACTIVIDAD === activity.ID_ACTIVIDAD && row.ESTADO_REVISION !== "RECHAZADA")
+  ).sort((a, b) => a.FECHA_LIMITE.localeCompare(b.FECHA_LIMITE));
+  return {
+    portalNotices: data.notices,
+    portalDeadlines: pending.filter(row => row.FECHA_LIMITE >= today).map(row => ({
+      id: row.ID_ACTIVIDAD, name: row.TITULO, date: row.FECHA_LIMITE, iso: row.FECHA_LIMITE,
+      days: Math.round((Date.parse(row.FECHA_LIMITE) - Date.parse(today)) / 86400000), course: courseNames.get(row.ID_CURSO),
+    })),
+    portalCourses: data.enrollments.map((row, index) => ({
+      id: row.ID_CURSO, name: row.NOMBRE_CURSO, progress: row.PORCENTAJE_AVANCE,
+      completed: new Set(data.evidence.filter(item => item.ID_INSCRIPCION === row.ID_INSCRIPCION &&
+        item.ESTADO_REVISION === "APROBADA").map(item => item.ID_ACTIVIDAD)).size,
+      total: catalog.activities.filter(item => item.ID_CURSO === row.ID_CURSO).length,
+      program: row.NOMBRE_PROGRAMA, color: courseColors[index % courseColors.length],
+    })),
+    portalActivities: pending.map(row => {
+      const rejected = data.evidence.some(item => item.ID_ACTIVIDAD === row.ID_ACTIVIDAD && item.ESTADO_REVISION === "RECHAZADA");
+      return {id: row.ID_ACTIVIDAD, title: row.TITULO, course: row.ID_CURSO, courseName: courseNames.get(row.ID_CURSO),
+        due: row.FECHA_LIMITE, status: rejected ? "Rechazada" : "Pendiente", tone: rejected ? "high" : "neutral"};
+    }),
+    portalChoices: catalog.courses.filter(course => !enrolled.has(course.ID_CURSO)).map(course => {
+      const call = catalog.calls.find(row => row.ID_CONVOCATORIA === course.ID_CONVOCATORIA);
+      const program = catalog.programs.find(row => row.ID_PROGRAMA === call?.ID_PROGRAMA);
+      return {id: course.ID_CURSO, name: course.NOMBRE, program: program?.NOMBRE};
+    }),
+  };
+}
+
+function applicantProgress(connection, applicant) {
+  const {enrollments, evidence, catalog, notices} = connection.workspace;
+  const total = applicant.portalCourses.reduce((count, course) => count + course.total, 0);
+  const completed = applicant.portalCourses.reduce((count, course) => count + course.completed, 0);
+  const progress = enrollments.reduce((sum, row) => sum + Number(row.PORCENTAJE_AVANCE ?? 0), 0);
+  const enrollment = enrollments.find(row => row.ESTADO_PROCESO === "EN_CURSO") ?? enrollments[0];
+  const approved = enrollments.length > 0 && enrollments.every(row => row.ESTADO_PROCESO === "APROBADO");
+  const risk = {ALTO: ["Riesgo alto", "high"], MEDIO: ["Riesgo medio", "medium"], BAJO: ["Riesgo bajo", "low"]};
+  const [riskLabel, riskTone] = risk[enrollment?.NIVEL_RIESGO] ?? [];
+  const evidenceStates = {
+    APROBADA: ["Aprobada", "success", ""], PENDIENTE: ["En revisión", "warning", ""],
+    RECHAZADA: ["Rechazada", "danger", "Volver a cargar"],
+  };
+  return {
+    name: connection.profile.name.split(/\s+/)[0],
+    program: enrollment?.NOMBRE_PROGRAMA ?? "Cursos preparatorios",
+    progress: enrollments.length ? Math.round(progress / enrollments.length) : 0,
+    nextDeadline: applicant.portalDeadlines.length ? `Quedan ${applicant.portalDeadlines[0].days} días` : "Sin vencimientos próximos",
+    summary: `${approved ? "Aprobado" : enrollment ? "Inscripción registrada" : "Sin inscripción"} · ${completed} de ${total} actividades con evidencia aprobada`,
+    steps: [["Registro", "success"], ["Inscripción", enrollment ? "success" : "neutral"],
+      ["Evidencias", evidence.length ? "success" : "neutral"], ["Revisión", completed ? "success" : "neutral"],
+      ["Aprobación", approved ? "success" : "neutral"]],
+    risk: riskLabel, riskTone,
+    courses: applicant.portalCourses,
+    activities: catalog.activities.map(activity => {
+      const entry = evidence.find(row => row.ID_ACTIVIDAD === activity.ID_ACTIVIDAD);
+      const canUpload = enrollments.some(row => row.ID_CURSO === activity.ID_CURSO && row.ESTADO_PROCESO === "EN_CURSO");
+      const [status, tone, action] = evidenceStates[entry?.ESTADO_REVISION] ?? ["Pendiente", "neutral", "Subir"];
+      return [activity.TITULO, activity.FECHA_LIMITE, status, tone, canUpload ? action : ""];
+    }),
+    feedback: evidence.find(row => row.ESTADO_REVISION === "RECHAZADA")?.OBSERVACIONES ?? "Sin observaciones pendientes.",
+    tutor: enrollment?.NOMBRE_TUTOR ?? "Sin tutor asignado",
+    notices: notices.slice(0, 3).map(row => row.ASUNTO),
+  };
+}
+
+function OriginalConnectedProfile({ connection, role, notify }) {
+  const [draft, setDraft] = useState(() => {
+    const [firstName, ...lastName] = connection.profile.name.split(/\s+/);
+    return {firstName, lastName: lastName.join(" "), email: connection.profile.email, phone: connection.workspace.profile?.TELEFONO ?? ""};
+  });
+  const [saving, setSaving] = useState(false);
+  async function save() {
+    setSaving(true);
+    try {
+      const result = await portalApi.updateProfile({name: `${draft.firstName} ${draft.lastName}`.trim(), email: draft.email});
+      connection.onProfileChange(result);
+      notify("Cambios guardados.");
+    } catch (error) {
+      if (error.status === 401) connection.onSessionExpired();
+      else notify(error.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return <AccountProfilePage roleName={roleNames[role]} profile={draft} onProfileChange={setDraft}
+    onSave={save} readOnly={connection.profile.source_managed} saving={saving} />;
+}
+
+function connectedSearch(data, role) {
+  const applicantRoute = {administrador: "admin-resumen", coordinador: "postulantes", tutor: "tutor-postulantes", postulante: "avance"}[role];
+  const programRoute = {administrador: "admin-resumen", coordinador: "programas", tutor: "tutor-postulantes", postulante: "mis-cursos"}[role];
+  const applicantsById = new Map(data.enrollments.map(row => [row.ID_POSTULANTE, {
+    title: row.NOMBRE_POSTULANTE, detail: row.NOMBRE_PROGRAMA, route: applicantRoute, kind: "Postulantes",
+    risk: ({ALTO: "Alto", MEDIO: "Medio", BAJO: "Bajo"})[row.RIESGO_CALCULADO ?? row.NIVEL_RIESGO],
+  }]));
+  return [
+    ...applicantsById.values(),
+    ...data.catalog.programs.map(program => ({
+      title: program.NOMBRE, detail: program.CODIGO, route: programRoute, kind: "Programas",
+      count: new Set(data.enrollments.filter(row => row.NOMBRE_PROGRAMA === program.NOMBRE)
+        .map(row => row.ID_POSTULANTE)).size,
+    })),
+    ...data.tutors.map(row => ({
+      title: `${row.NOMBRES} ${row.APELLIDOS}`, detail: "Tutor de Admisiones", route: applicantRoute, kind: "Tutores",
+    })),
+  ];
+}
+
+export default function App({ connection } = {}) {
+  const [role, setRole] = useState(connection?.role ?? "coordinador"),
+    [route, setRoute] = useState(initialRoute[connection?.role ?? "coordinador"]),
     [isPageLoading, setIsPageLoading] = useState(false),
     [dialog, setDialog] = useState(null),
     [searchOpen, setSearchOpen] = useState(false),
@@ -405,11 +535,12 @@ export default function App() {
     [demoRows, setDemoRows] = useState(applicants),
     [selectedFile, setSelectedFile] = useState(""),
     [authenticated, setAuthenticated] = useState(false),
-    [detailApplicant, setDetailApplicant] = useState(null);
-  const activeUserName =
-      role === "postulante"
+    [detailApplicant, setDetailApplicant] = useState(null),
+    [showOperations, setShowOperations] = useState(false);
+  const activeUserName = connection?.profile.name ??
+      (role === "postulante"
         ? `${profile.firstName} ${profile.lastName}`.trim()
-        : `${roleProfiles[role]?.firstName ?? ""} ${roleProfiles[role]?.lastName ?? ""}`.trim() || demoUserNames[role],
+        : `${roleProfiles[role]?.firstName ?? ""} ${roleProfiles[role]?.lastName ?? ""}`.trim() || demoUserNames[role]),
     activeUserInitials = initialsFor(activeUserName);
   const detailDialogRef = useRef(null);
   const visibleApplicants = useMemo(
@@ -425,12 +556,19 @@ export default function App() {
       ),
     [demoRows, filterRisk, filterProgram, searchTerm],
   );
+  const liveBoard = connection && (["panel", "reportes"].includes(route) ||
+    role === "administrador" && navItems.administrador.some(([id]) => id === route));
+  const liveApplicant = connection && role === "postulante" ? applicantData(connection.workspace) : null;
+  const hasLiveApplicantView = liveApplicant && ["avance", "mis-cursos", "plazos", "avisos"].includes(route);
+  const portalNotices = connection ? connection.workspace.notices.map(item => ({
+    id: item.ID_NOTIFICACION, title: item.ASUNTO, detail: item.ESTADO_ENVIO,
+  })) : notifications;
   const currentNav =
       navItems[role].find((x) => x[0] === route) || navItems[role][0],
-    currentTitle = route === "perfil" ? "Mi perfil" : titleByRoute[route] || "Inicio",
+    currentTitle = route === "nora" ? "NORA" : route === "aula" ? "Aula" : route === "perfil" ? "Mi perfil" : titleByRoute[route] || "Inicio",
     unreadCount = readNotifications
       ? 0
-      : notifications.filter((x) => x.unread).length,
+      : portalNotices.filter((x) => x.unread).length,
     isReferenceBoard =
       (role === "coordinador" &&
         [
@@ -479,6 +617,7 @@ export default function App() {
     setMobileNav(false);
     setSearchOpen(false);
     setShowNotifications(false);
+    setShowOperations(false);
   }
   function changeRole(next) {
     setIsPageLoading(true);
@@ -487,11 +626,15 @@ export default function App() {
     setSearchTerm("");
     setFilterRisk("Todos los riesgos");
   }
+  function openOperations(next) {
+    navigate(next);
+    setShowOperations(true);
+  }
   function notify(message) {
     setToast(message);
   }
   function showForm(title, description, fields = [], onSave) {
-    setDialog({ title, description, fields, onSave });
+    setDialog({ title, description: connection ? `Demostración local. ${description}` : description, fields, onSave });
   }
   function saveForm(e) {
     e.preventDefault();
@@ -557,8 +700,9 @@ export default function App() {
   function openApplicant(name) {
     setDetailApplicant(applicants.find((item) => item.name === name) || null);
   }
-  const actions = { showForm, notify, exportCsv, navigate };
-  if (!authenticated)
+  const notifyPreview = message => notify(connection && !hasLiveApplicantView ? `Demostración · ${message}` : message);
+  const actions = { showForm, notify: notifyPreview, exportCsv, navigate };
+  if (!authenticated && !connection)
     return (
       <AuthScreen
         onLogin={(selectedRole) => {
@@ -579,6 +723,7 @@ export default function App() {
           route === "programas" &&
           "reference-program-view",
         role === "postulante" && route === "avance" && "reference-student-view",
+        connection && "connected-board",
       )}
     >
       <a className="skip-link" href="#main-content">
@@ -621,6 +766,11 @@ export default function App() {
               {id === "alertas" && <span className="nav-counter">4</span>}
             </button>
           ))}
+          {connection && role === "postulante" && noraEnabled && <button type="button"
+            className={cx("nav-link", route === "nora" && "active")} onClick={() => navigate("nora")}
+            aria-current={route === "nora" ? "page" : undefined}>
+            <span className="nav-icon"><MessageCircle size={18} /></span><span className="nav-label">NORA</span>
+          </button>}
         </nav>
         <div className="sidebar-bottom">
           <button
@@ -656,7 +806,8 @@ export default function App() {
               type="button"
               className="icon-button subtle"
               aria-label="Cerrar sesión"
-              onClick={() => setAuthenticated(false)}
+              disabled={connection?.busy}
+              onClick={connection ? connection.onLogout : () => setAuthenticated(false)}
             >
               <LogOut size={16} />
             </button>
@@ -687,8 +838,19 @@ export default function App() {
             <strong>{currentTitle}</strong>
           </div>
           <div className="top-actions">
-            <SearchTrigger label="Buscar personas y programas" onClick={() => setSearchOpen(true)} />
-            <LabelInput className="portal-role-field"><span>Vista de rol</span>
+            {connection?.academicRoles.length > 0 && <button className="button button-light" type="button"
+              onClick={() => navigate("aula")}><BookOpen size={16} /> Aula</button>}
+            <button
+              type="button"
+              className="global-search"
+              onClick={() => setSearchOpen(true)}
+            >
+              <Search size={16} />
+              <span>Buscar personas, programas...</span>
+              <kbd>Ctrl K</kbd>
+            </button>
+            {!connection && <label className="role-switch-label">
+              <span className="sr-only">Vista de rol</span>
               <select
                 className="role-switch"
                 value={role}
@@ -700,7 +862,9 @@ export default function App() {
                     {label}
                   </option>
                 ))}
-              </select></LabelInput>
+              </select>
+              <ChevronDown size={14} />
+            </label>}
             <div className="notification-wrap">
               <button
                 type="button"
@@ -721,7 +885,7 @@ export default function App() {
                 <div className="notification-popover">
                   <div className="popover-heading">
                     <strong>Notificaciones</strong>
-                    <button
+                    {!connection && <button
                       type="button"
                       onClick={() => {
                         setReadNotifications(true);
@@ -729,15 +893,15 @@ export default function App() {
                       }}
                     >
                       Marcar leídas
-                    </button>
+                    </button>}
                   </div>
-                  {notifications.map((item) => (
+                  {portalNotices.map((item) => (
                     <div
                       className={cx(
                         "notification-item",
                         item.unread && !readNotifications && "unread",
                       )}
-                      key={item.title}
+                      key={item.id ?? item.title}
                     >
                       <span className="notification-icon">
                         <Bell size={15} />
@@ -757,7 +921,7 @@ export default function App() {
                           ? "avisos"
                           : role === "tutor"
                             ? "tutor-alertas"
-                            : "alertas",
+                            : role === "administrador" && connection ? "admin-resumen" : "alertas",
                       )
                     }
                   >
@@ -766,7 +930,7 @@ export default function App() {
                 </div>
               )}
             </div>
-            <span className="reference-convocation">Convocatoria 2026-II</span>
+            <span className="reference-convocation">{connection ? roleNames[role] : "Convocatoria 2026-II"}</span>
           </div>
         </header>
         <main
@@ -808,14 +972,14 @@ export default function App() {
             </div>
             <div className="heading-actions">
               {role === "coordinador" && route !== "perfil" && (
-                <LabelInput className="convocation-select">
+                <label className="convocation-select">
                   <CalendarDays size={15} />
                   <select aria-label="Convocatoria" defaultValue="2026A">
                     <option value="2026A">Convocatoria 2026-A</option>
                     <option value="2025B">Convocatoria 2025-B</option>
                   </select>
                   <ChevronDown size={14} />
-                </LabelInput>
+                </label>
               )}
               {route === "postulantes" && (
                 <button
@@ -921,6 +1085,25 @@ export default function App() {
               )}
             </div>
           </div>
+          {connection?.error && <p role="alert">{connection.error}</p>}
+          {liveBoard ? <NativeAdmissions route={route} onNavigate={navigate} onOpenOperations={openOperations}
+            onChange={connection.refreshWorkspace} onSessionExpired={connection.onSessionExpired} /> :
+          connection && route === "perfil" ? <OriginalConnectedProfile connection={connection} role={role} notify={notify} /> :
+          connection && route === "aula" ? <AcademicWorkspace
+            profile={{...connection.profile, roles: connection.academicRoles, native_admissions: true}}
+            onSessionExpired={connection.onSessionExpired} onOpenNora={() => navigate("nora")} /> :
+          connection && route === "nora" ? <WhatsAppPilot staff={false} nativeAdmission onSessionExpired={connection.onSessionExpired}
+            onNavigate={page => navigate(({cursos: "mis-cursos", tareas: "evidencias", calendario: "plazos", avisos: "avisos"})[page] ?? "avance")} />
+          : <>
+          {connection && <section className="reference-board-section">
+            {!hasLiveApplicantView && <p>Vista de demostración. Abre las operaciones de Admisiones para trabajar con registros de tu cuenta.</p>}
+            {nativeOperations[route] && <button type="button" className="reference-board-primary-action"
+              aria-expanded={showOperations} onClick={() => setShowOperations(current => !current)}>
+              {showOperations ? "Ocultar operaciones de Admisiones" : nativeOperations[route]}
+            </button>}
+            {showOperations && <NativeAdmissions route={route} onNavigate={navigate}
+              onChange={connection.refreshWorkspace} onSessionExpired={connection.onSessionExpired} />}
+          </section>}
           {role === "coordinador" && route === "perfil" && (
             <AccountProfilePage
               roleName={roleNames[role]}
@@ -931,7 +1114,7 @@ export default function App() {
                   [role]: typeof update === "function" ? update(current[role]) : update,
                 }))
               }
-              notify={notify}
+              notify={notifyPreview}
             />
           )}
           {role === "coordinador" && route !== "perfil" && (
@@ -961,7 +1144,14 @@ export default function App() {
               showForm={showForm}
               profile={profile}
               onProfileChange={setProfile}
-              actions={actions}
+              actions={liveApplicant ? {...actions, navigate: openOperations} : actions}
+              {...liveApplicant}
+              progressData={liveApplicant ? applicantProgress(connection, liveApplicant) : undefined}
+              onEnroll={liveApplicant ? async id => {
+                await apiRequest("/admissions/me/enrollments", {method: "POST", headers: {"Content-Type": "application/json"},
+                  body: JSON.stringify({course_id: id})});
+                await connection.refreshWorkspace();
+              } : undefined}
             />
           )}
           {role === "tutor" && (
@@ -975,13 +1165,13 @@ export default function App() {
                     [role]: typeof update === "function" ? update(current[role]) : update,
                   }))
                 }
-                notify={notify}
+                notify={notifyPreview}
               />
             ) : (
               <TutorPage
                 route={route}
                 showForm={showForm}
-                notify={notify}
+                notify={notifyPreview}
                 changeEvidence={changeEvidence}
                 reviewState={reviewState}
                 openApplicant={openApplicant}
@@ -1005,18 +1195,19 @@ export default function App() {
               <AdminPage route={route} showForm={showForm} notify={notify} navigate={navigate} />
             )
           )}
+          </>}
           <footer className="page-footer">
             <span>© 2026 Impulso · Portal de cursos preparatorios</span>
             <span>
-              <span className="demo-dot" /> Entorno de demostración · Datos
-              ficticios
+              <span className="demo-dot" /> {connection ? "Portal de Admisiones" : "Entorno de demostración · Datos ficticios"}
             </span>
           </footer>
             </>
           )}
         </main>
       </div>
-      <GlobalSearchDialog open={searchOpen} items={allSearch} onClose={() => setSearchOpen(false)} onNavigate={navigate} />
+      <GlobalSearchDialog open={searchOpen} items={connection ? connectedSearch(connection.workspace, role) : allSearch}
+        onClose={() => setSearchOpen(false)} onNavigate={connection ? openOperations : navigate} />
       <ActionDialog dialog={dialog} onClose={() => setDialog(null)} onSubmit={saveForm} />
       <ApplicantDetailDialog
         refElement={detailDialogRef}

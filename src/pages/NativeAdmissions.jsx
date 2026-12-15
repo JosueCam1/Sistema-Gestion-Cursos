@@ -4,6 +4,12 @@ import { BookOpen, ClipboardCheck, FileText, History, ListChecks, Settings, User
 import { apiBaseUrl, apiRequest } from "../services/apiClient.js";
 import { usePortalLanguage } from "../services/portalLanguage.jsx";
 import { PortalFilePicker } from "../components/ui/PortalFilePicker.jsx";
+import { ExecutiveDashboardPage } from "./coordinator/ExecutiveDashboardPage.jsx";
+import { AdminDashboardPage } from "./admin/AdminDashboardPage.jsx";
+import { AdminSettingsPage } from "./admin/AdminSettingsPage.jsx";
+import { AdminUsersPage } from "./admin/AdminUsersPage.jsx";
+import { ReportsReferencePage } from "./coordinator/ReportsPage.jsx";
+import { Section } from "../components/board/BoardPrimitives.jsx";
 import "../native-admissions.css";
 
 const ROOT = "/admissions";
@@ -294,10 +300,10 @@ function ManageCatalog({ definition, rows, options, busy, perform }) {
   </section>;
 }
 
-function Catalog({ catalog, staff, busy, perform }) {
+function Catalog({ catalog, staff, busy, perform, groups }) {
   const { say, human, locale } = useAdmissionsLabels();
   if (staff) return <div className="adm-grid">
-    {catalogGroups.map(definition => <ManageCatalog key={definition.key} definition={definition} rows={byGroup(catalog, definition.key)}
+    {catalogGroups.filter(definition => !groups || groups.includes(definition.key)).map(definition => <ManageCatalog key={definition.key} definition={definition} rows={byGroup(catalog, definition.key)}
       options={catalog} busy={busy} perform={perform} />)}
   </div>;
   const programs = byGroup(catalog, "programs");
@@ -703,11 +709,108 @@ function Configuration({ data, busy, perform }) {
   </div>;
 }
 
-export function NativeAdmissions({ onSessionExpired }) {
+const connectedRoutes = {
+  programas: "catalog", cursos: "catalog", postulantes: "enrollments", seguimiento: "tracking",
+  alertas: "tracking", reportes: "reports", auditoria: "tracking", ajustes: "catalog",
+  avance: "enrollments", "mis-cursos": "catalog", evidencias: "evidence",
+  plazos: "deadlines", avisos: "tracking", "mi-tutor": "enrollments",
+  "tutor-postulantes": "enrollments", "tutor-seguimiento": "tracking", agenda: "deadlines",
+  "tutor-alertas": "tracking", plantillas: "templates", "tutor-reportes": "reports",
+  "admin-resumen": "overview", usuarios: "configuration", configuracion: "configuration",
+  "admin-reportes": "reports",
+};
+const catalogRoutes = {
+  programas: ["programs", "calls", "requirements"],
+  cursos: ["courses", "activities"],
+  ajustes: ["requirements", "calls"],
+};
+const exportUrl = path => apiBaseUrl.replace(/\/$/, "") + ROOT + "/export/" + path;
+const accountRoles = {ADMIN: "Administrador", COORDINADOR: "Coordinador", TUTOR: "Tutor", POSTULANTE: "Postulante"};
+
+function adminAccounts(users) {
+  return users.map(row => ({
+    id: row.ID_USUARIO,
+    name: `${row.NOMBRES} ${row.APELLIDOS}`.trim(),
+    email: row.EMAIL,
+    initials: [row.NOMBRES, row.APELLIDOS].map(value => value?.[0] ?? "").join("").toUpperCase(),
+    role: accountRoles[row.ROL] ?? row.ROL,
+    state: row.ACTIVO ? "Activo" : "Inactivo",
+  }));
+}
+
+function auditActor(accounts, id) {
+  return accounts.find(account => account.id === id)?.name ?? (id == null ? "Sistema" : `Usuario #${id}`);
+}
+
+function auditDate(value) {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("es-EC", {dateStyle: "short", timeStyle: "short", timeZone: "America/Guayaquil"})
+    .format(new Date(value));
+}
+
+function adminOverview(data, accounts) {
+  const active = accounts.filter(account => account.state === "Activo");
+  const today = new Intl.DateTimeFormat("en-CA", {timeZone: "America/Guayaquil"}).format(new Date());
+  return {
+    metrics: [active.length, Object.keys(accountRoles).length,
+      data.audit.filter(event => event.CREADO_EN?.startsWith(today)).length,
+      data.alerts.filter(alert => !alert.RESUELTA).length],
+    access: Object.values(accountRoles).map(role => {
+      const count = active.filter(account => account.role === role).length;
+      return [role, count, active.length ? Math.round(count / active.length * 100) : 0];
+    }),
+    events: data.audit.slice(0, 8).map(event =>
+      [auditDate(event.CREADO_EN), auditActor(accounts, event.ID_USUARIO), event.ACCION, event.TABLA_AFECTADA]),
+    services: [["API de Admisiones", "Operativa", "success"]],
+  };
+}
+
+function dashboardData(data) {
+  const rows = data.enrollments;
+  const people = items => new Set(items.map(row => row.ID_POSTULANTE)).size;
+  const progress = items => items.length
+    ? Math.round(items.reduce((sum, row) => sum + Number(row.PORCENTAJE_AVANCE || 0), 0) / items.length) : 0;
+  const risk = row => row.RIESGO_CALCULADO ?? row.NIVEL_RIESGO;
+  const active = rows.filter(row => row.ESTADO_PROCESO === "EN_CURSO");
+  const atRisk = active.filter(row => ["ALTO", "MEDIO"].includes(risk(row)));
+  const colors = ["#5E4396", "#00717C", "#B03A80", "#087548"];
+  const programs = data.catalog.programs.map((program, index) => {
+    const calls = new Set(data.catalog.calls.filter(call => call.ID_PROGRAMA === program.ID_PROGRAMA)
+      .map(call => call.ID_CONVOCATORIA));
+    const courses = new Set(data.catalog.courses.filter(course => calls.has(course.ID_CONVOCATORIA))
+      .map(course => course.ID_CURSO));
+    const members = rows.filter(row => courses.has(row.ID_CURSO));
+    return {name: program.NOMBRE, students: people(members), progress: progress(members),
+      atRisk: people(atRisk.filter(row => courses.has(row.ID_CURSO))), color: colors[index % colors.length]};
+  });
+  const submitted = new Set(data.evidence.filter(item => item.ESTADO_REVISION !== "RECHAZADA")
+    .map(item => `${item.ID_INSCRIPCION}:${item.ID_ACTIVIDAD}`));
+  return {
+    students: people(rows), approved: people(rows.filter(row => row.ESTADO_PROCESO === "APROBADO")),
+    atRisk: people(atRisk), progress: progress(rows), programs,
+    courses: data.catalog.courses.filter(course => course.ACTIVO).length,
+    pending: active.reduce((total, row) => total + data.catalog.activities.filter(item =>
+      item.ID_CURSO === row.ID_CURSO && !submitted.has(`${row.ID_INSCRIPCION}:${item.ID_ACTIVIDAD}`)).length, 0),
+    followups: data.followups.length, unanswered: data.followups.filter(row => row.SIN_RESPUESTA).length,
+    attention: [...atRisk].sort((a, b) => Number(risk(b) === "ALTO") - Number(risk(a) === "ALTO")
+      || a.DIAS_RESTANTES - b.DIAS_RESTANTES).slice(0, 8).map(row => [
+        row.NOMBRE_POSTULANTE, row.NOMBRE_PROGRAMA, `${row.PORCENTAJE_AVANCE}%`,
+        row.DIAS_RESTANTES, row.NOMBRE_TUTOR ?? "—", risk(row) === "ALTO" ? "Alto" : "Medio",
+      ]),
+    risks: [["Alto", "ALTO", "high"], ["Medio", "MEDIO", "medium"], ["Bajo", "BAJO", "low"]]
+      .map(([label, value, tone]) => [label, people(active.filter(row => risk(row) === value)), tone]),
+    deadlines: [15, 10, 5, 3, 1].map(days => [days, people(active.filter(row => row.DIAS_RESTANTES === days)),
+      days <= 3 ? "danger" : days === 5 ? "warning" : "neutral"]),
+    history: data.history.slice(0, 5),
+  };
+}
+
+export function NativeAdmissions({ onSessionExpired, route, onNavigate, onOpenOperations, onChange }) {
   const { say, human } = useAdmissionsLabels();
   const [tab, setTab] = useState(null);
   const [state, setState] = useState({data: null, loading: true, error: null, success: false});
   const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
   const load = useCallback(async (signal, announce = false) => {
     try {
       const data = await apiRequest(ROOT + "/workspace", {signal});
@@ -734,6 +837,7 @@ export function NativeAdmissions({ onSessionExpired }) {
     try {
       await action();
       const refreshed = await load(undefined, true);
+      onChange?.();
       if (!refreshed) setState(prev => ({...prev, success: true}));
       return true;
     } catch (error) {
@@ -760,9 +864,66 @@ export function NativeAdmissions({ onSessionExpired }) {
   </div>;
 
   const tabs = roleTabs[data.role] ?? [];
-  const current = tabs.find(([key]) => key === tab)?.[0] ?? tabs[0]?.[0];
+  const current = route ? connectedRoutes[route] : tabs.find(([key]) => key === tab)?.[0] ?? tabs[0]?.[0];
   const applicant = data.role === "POSTULANTE";
   const manage = ["ADMIN","COORDINADOR"].includes(data.role);
+  const feedback = <div className="adm-feedback" aria-live="polite">
+    {success && <p role="status">{say("Cambios guardados.")}</p>}
+    {error && <p role="alert">{say(error.message)}</p>}
+  </div>;
+  if (data.role === "ADMIN" && ["admin-resumen", "usuarios", "configuracion", "admin-reportes"].includes(route)) {
+    const accounts = adminAccounts(data.users);
+    if (route === "admin-resumen") return <AdminDashboardPage overview={adminOverview(data, accounts)}
+      actions={{navigate: onNavigate, createAccount: () => { setCreating(true); onNavigate("usuarios"); }}}>
+      {feedback}
+      <Section title="Inscripciones y paso al aula">
+        <Enrollments data={data} applicant={false} manage busy={busy} perform={perform} />
+      </Section>
+    </AdminDashboardPage>;
+    if (route === "usuarios") return <AdminUsersPage connectedAccounts={accounts} busy={busy} onCreate={() => setCreating(true)}
+      onToggle={account => {
+        if (account.state === "Activo" && !window.confirm(`¿Desactivar la cuenta de ${account.name}?`)) return;
+        perform(() => api("/manage/users/" + account.id, "PUT", {active: account.state === "Inactivo"}));
+      }}>
+      {feedback}
+      {creating && <form className="adm-form" onSubmit={async event => {
+        const values = formData(event);
+        if (await perform(() => api("/manage/users", "POST", {
+          first_name: textValue(values, "first_name"), last_name: textValue(values, "last_name"),
+          email: textValue(values, "email"), role: textValue(values, "role"),
+        }))) setCreating(false);
+      }}>
+        <p>La cuenta de Admisiones se habilita para iniciar sesión por separado.</p>
+        <Field name="first_name" label="Nombres" limit={100} />
+        <Field name="last_name" label="Apellidos" limit={100} />
+        <Field name="email" label="Correo" type="email" limit={150} />
+        <OptionSelect name="role" label="Rol de Admisiones" options={Object.entries(accountRoles)} />
+        <button type="submit" className="reference-board-primary-action" disabled={busy}>Guardar cuenta</button>
+        <button type="button" className="reference-board-outline-action" onClick={() => setCreating(false)}>Cancelar</button>
+      </form>}
+    </AdminUsersPage>;
+    if (route === "configuracion") return <AdminSettingsPage>
+      {feedback}
+      <ManageCatalog definition={parameterGroup} rows={data.configuration} options={{}} busy={busy} perform={perform} />
+    </AdminSettingsPage>;
+    return <ReportsReferencePage connected={{
+      enrollments: data.enrollments,
+      matrix: exportUrl("enrollments"),
+      trace: exportUrl("followups"),
+      pdf: id => apiBaseUrl.replace(/\/$/, "") + ROOT + `/enrollments/${id}/report.pdf`,
+      history: data.audit.filter(event => event.ACCION === "EXPORT").map(event =>
+        [event.TABLA_AFECTADA, auditDate(event.CREADO_EN), auditActor(accounts, event.ID_USUARIO)]),
+    }} />;
+  }
+  if (route === "panel" && data.role === "COORDINADOR") return <ExecutiveDashboardPage
+    data={dashboardData(data)} actions={{navigate: onNavigate,
+      showForm: title => (onOpenOperations ?? onNavigate)(title.startsWith("Reasignar") ? "postulantes" : "alertas"),
+      exportCsv: () => { window.location.href = exportUrl("enrollments"); }}} />;
+  if (route === "reportes" && manage) return <ReportsReferencePage connected={{
+    enrollments: data.enrollments, matrix: exportUrl("enrollments"), trace: exportUrl("followups"),
+    pdf: id => apiBaseUrl.replace(/\/$/, "") + ROOT + `/enrollments/${id}/report.pdf`,
+    history: [],
+  }} />;
   if (!current) return <p role="alert">{say("No tienes una cuenta de admisiones habilitada.")}</p>;
 
   return <div className="adm-module">
@@ -780,19 +941,36 @@ export function NativeAdmissions({ onSessionExpired }) {
         {Object.entries(data.indicators).map(([status, count]) => <li key={status}><Pill value={status} /> {count}</li>)}
       </ul>
     </section>}
-    <nav className="adm-nav" aria-label={say("Secciones de admisiones")}>
+    {!route && <nav className="adm-nav" aria-label={say("Secciones de admisiones")}>
       {tabs.map(([key, label, Icon]) => <button key={key} type="button" className="button button-light"
         aria-pressed={current === key} onClick={() => setTab(key)}>
         <Icon size={18} aria-hidden="true" /> {say(label)}
       </button>)}
-    </nav>
+    </nav>}
     <div className="adm-feedback" aria-live="polite">
       {success && <p role="status">{say("Cambios guardados.")}</p>}
       {error && <p role="alert">{say(error.message)}</p>}
     </div>
-    {current === "catalog" && <Catalog catalog={data.catalog} staff={manage} busy={busy} perform={perform} />}
+    {current === "catalog" && <Catalog catalog={data.catalog} staff={manage} busy={busy} perform={perform} groups={catalogRoutes[route]} />}
+    {route === "mis-cursos" && <Enrollments data={data} applicant={applicant} manage={false} busy={busy} perform={perform} />}
+    {route === "avance" && <Profile data={data} busy={busy} perform={perform} upload={upload} />}
+    {route === "postulantes" && <section className="card adm-card"><Heading title={say("Revisar documentos")} />
+      <DocumentRows rows={data.documents ?? []} busy={busy} perform={perform} canReview />
+      <Evidence data={data} applicant={false} busy={busy} perform={perform} upload={upload} /></section>}
+    {route === "tutor-postulantes" && <Evidence data={data} applicant={false} busy={busy} perform={perform} upload={upload} />}
+    {current === "deadlines" && <section className="card adm-card"><Heading title={say("Actividades y plazos")} />
+      <ul className="adm-inline-list">{data.catalog.activities.map(activity => <li key={activity.ID_ACTIVIDAD}>
+        <strong>{activity.TITULO}</strong> · {activity.FECHA_LIMITE}
+      </li>)}</ul></section>}
+    {current === "templates" && <section className="card adm-card"><Heading title={say("Plantillas")} />
+      <p>{say("Los avisos automáticos se generan al registrar inscripciones, revisar evidencias o al acercarse un vencimiento.")}</p></section>}
+    {current === "reports" && <section className="card adm-card"><Heading title={say("Reportes")} />
+      {manage && <p><a href={exportUrl("enrollments")}>{say("Exportar inscripciones CSV")}</a></p>}
+      <a href={exportUrl("followups")}>{say("Exportar seguimientos CSV")}</a>
+    </section>}
     {current === "profile" && applicant && <Profile data={data} busy={busy} perform={perform} upload={upload} />}
     {current === "enrollments" && <Enrollments data={data} applicant={applicant} manage={manage} busy={busy} perform={perform} />}
+    {current === "overview" && <Enrollments data={data} applicant={false} manage={manage} busy={busy} perform={perform} />}
     {current === "documents" && manage && <section className="card adm-card"><Heading title={say("Revisar documentos")} />
       <DocumentRows rows={data.documents ?? []} busy={busy} perform={perform} canReview /></section>}
     {current === "evidence" && <Evidence data={data} applicant={applicant} busy={busy} perform={perform} upload={upload} />}

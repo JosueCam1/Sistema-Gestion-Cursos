@@ -1,4 +1,3 @@
-import { LabelInput } from "../components/ui/LabelInput.jsx";
 import { MetricCard } from "../components/coordinator/MetricCard.jsx";
 import { ExecutiveDashboardPage } from "./coordinator/ExecutiveDashboardPage.jsx";
 import { ProgramsReferencePage } from "./coordinator/ProgramsPage.jsx";
@@ -510,14 +509,14 @@ export function ReportsView({ actions }) {
           description="Delimita la información del archivo."
         />
         <Card className="side-form">
-          <LabelInput className="field">
+          <label className="field">
             <span>Convocatoria</span>
             <select defaultValue="Convocatoria 2026-A">
               <option>Convocatoria 2026-A</option>
               <option>Convocatoria 2025-B</option>
             </select>
-          </LabelInput>
-          <LabelInput className="field">
+          </label>
+          <label className="field">
             <span>Programa</span>
             <select defaultValue="Todos">
               <option>Todos</option>
@@ -526,14 +525,14 @@ export function ReportsView({ actions }) {
               <option>Educación</option>
               <option>Finanzas</option>
             </select>
-          </LabelInput>
-          <LabelInput className="field">
+          </label>
+          <label className="field">
             <span>Formato de salida</span>
             <select defaultValue="Excel (.xlsx)">
               <option>Excel (.xlsx)</option>
               <option>PDF</option>
             </select>
-          </LabelInput>
+          </label>
           <button
             className="button button-dark button-full"
             type="button"

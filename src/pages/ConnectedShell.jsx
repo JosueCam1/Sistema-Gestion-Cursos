@@ -19,6 +19,7 @@ import { apiRequest } from "../services/apiClient.js";
 import { NoraShortcut } from "../components/ui/NoraShortcut.jsx";
 import { PortalLoading } from "../components/ui/PortalLoading.jsx";
 import { whatsappPilotRequest } from "../services/whatsappPilotApi.js";
+import { admissionsMenus } from "./connectedAdmissionsNavigation.js";
 
 const channelsEnabled = import.meta.env.VITE_WHATSAPP_PILOT === "true";
 const links = {
@@ -86,18 +87,16 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
   const role = academicRoles?.[0] ?? available[0];
   const hasAcademic = academicRoles?.includes(role) ?? false;
   const academicMenu = (links[role] ?? []).filter(([id]) => id !== "canales" || role === "estudiante" || channelsEnabled);
-  const menu = hasAcademic ? [...academicMenu] : [];
-  if ((nativeEnabled && (!hasAcademic || role !== "estudiante")) || role === "coordinador") {
-    menu.push(["admisiones", role === "profesor" ? "Tutorías" : "Admisiones", GraduationCap]);
+  const menu = nativeEnabled ? [...(admissionsMenus[role] ?? [])] : hasAcademic ? [...academicMenu] :
+    role === "coordinador" ? links.coordinador : [];
+  if (nativeEnabled && role === "estudiante" && channelsEnabled) {
+    menu.push(["canales", "NORA", MessageCircle]);
   }
-  if (!hasAcademic && nativeEnabled && role === "estudiante" && channelsEnabled) {
-    menu.push(["canales", "WhatsApp", MessageCircle]);
-  }
-  const defaultPage = hasAcademic || nativeEnabled === null ? "inicio" : "admisiones";
+  const defaultPage = nativeEnabled ? menu[0]?.[0] : hasAcademic || nativeEnabled === null ? "inicio" : "admisiones";
   const allowedPage = menu.some(([id]) => id === page) || page === "perfil" ? page : defaultPage;
   const title = t(menu.find(([id]) => id === allowedPage)?.[1] ?? (allowedPage === "inicio" ? "Resumen" : "Mi perfil"));
   const studentHome = hasAcademic && role === "estudiante" && allowedPage === "inicio";
-  const roleLabel = role === "estudiante" && nativeEnabled && !hasAcademic ? "Postulante" : titles[role];
+  const roleLabel = nativeEnabled ? ({ estudiante: "Postulante", profesor: "Tutor" }[role] ?? titles[role]) : titles[role];
   const initials = profile.name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
   const canManage = role === "administrador";
 
@@ -195,12 +194,15 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
         <div className="top-actions">
           <SearchTrigger label={t("Buscar secciones del portal")} onClick={() => setSearchOpen(true)} />
           <button type="button" className="icon-button" aria-label={t("Ver avisos")}
-            onClick={() => navigate(hasAcademic ? "avisos" : "admisiones")}><Bell size={18} /></button>
+            onClick={() => navigate(nativeEnabled ? ({estudiante: "avisos", profesor: "tutor-alertas",
+              coordinador: "alertas", administrador: "admin-resumen"}[role]) : hasAcademic ? "avisos" : "admisiones")}><Bell size={18} /></button>
           <span className="reference-convocation">{t(roleLabel)}</span>
         </div>
       </header>
-      <main id="main-content" className="main-content" tabIndex={-1} ref={mainHeading}>
+      <main id="main-content" className={cx("main-content", allowedPage === "panel" && "reference-dashboard")} tabIndex={-1} ref={mainHeading}>
         {error && <p role="alert">{error}</p>}
+        {nativeEnabled && allowedPage !== "canales" && allowedPage !== "perfil" ?
+          <NativeAdmissions route={allowedPage} onNavigate={navigate} onSessionExpired={onSessionExpired} /> :
         <Screen title={studentHome ? `${t("Hola")}, ${profile.name}!` : title}
           subtitle={studentHome ? t("Tu espacio académico") : t(allowedPage === "inicio" ? intro[role] : subtitles[allowedPage])}
           className={studentHome ? "student-home-screen" : allowedPage === "cursos" ? "course-screen" : ""}
@@ -227,7 +229,7 @@ export function ConnectedShell({ profile, busy, error, onLogout, onProfileChange
             profile={{ ...profile, roles: [role], native_admissions: nativeEnabled }} activePage={allowedPage}
             noraChat={noraChat} onOpenNora={openNora}
             onSessionExpired={onSessionExpired} /></div>}
-        </Screen>
+        </Screen>}
       </main>
     </div>
     <GlobalSearchDialog connected open={searchOpen} onClose={() => setSearchOpen(false)} onNavigate={navigate}

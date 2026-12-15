@@ -1,9 +1,8 @@
-import { LabelInput } from "../components/ui/LabelInput.jsx";
 import { Check, ShieldCheck } from "lucide-react";
 import { Avatar } from "../components/ui.jsx";
 import { Section, SidePanel } from "../components/board/BoardPrimitives.jsx";
 
-export function AccountProfilePage({ roleName, profile, onProfileChange, notify }) {
+export function AccountProfilePage({ roleName, profile, onProfileChange, notify, onSave, readOnly = false, saving = false }) {
   const fullName = `${profile.firstName} ${profile.lastName}`.trim();
   const initials = fullName
     .split(/\s+/)
@@ -26,30 +25,31 @@ export function AccountProfilePage({ roleName, profile, onProfileChange, notify 
             </div>
           </div>
           <div className="reference-profile-fields">
-            <LabelInput className="reference-board-field">
+            <label className="reference-board-field">
               Nombres
-              <input value={profile.firstName} onChange={update("firstName")} />
-            </LabelInput>
-            <LabelInput className="reference-board-field">
+              <input value={profile.firstName} onChange={update("firstName")} readOnly={readOnly} />
+            </label>
+            <label className="reference-board-field">
               Apellidos
-              <input value={profile.lastName} onChange={update("lastName")} />
-            </LabelInput>
-            <LabelInput className="reference-board-field">
+              <input value={profile.lastName} onChange={update("lastName")} readOnly={readOnly} />
+            </label>
+            <label className="reference-board-field">
               Correo electrónico
-              <input type="email" value={profile.email} onChange={update("email")} />
-            </LabelInput>
-            <LabelInput className="reference-board-field">
+              <input type="email" value={profile.email} onChange={update("email")} readOnly={readOnly} />
+            </label>
+            <label className="reference-board-field">
               Teléfono
-              <input type="tel" value={profile.phone} onChange={update("phone")} />
-            </LabelInput>
+              <input type="tel" value={profile.phone} onChange={update("phone")} readOnly={Boolean(onSave)} />
+            </label>
           </div>
-          <button
+          {readOnly ? <p>Los datos de identidad se gestionan en Admisiones.</p> : <button
             type="button"
             className="reference-board-primary-action reference-profile-save"
-            onClick={() => notify("Perfil guardado en esta demostración local.")}
+            disabled={saving}
+            onClick={onSave ?? (() => notify("Perfil guardado en esta demostración local."))}
           >
             <Check size={16} /> Guardar cambios
-          </button>
+          </button>}
         </Section>
       </article>
       <aside className="reference-board-aside">

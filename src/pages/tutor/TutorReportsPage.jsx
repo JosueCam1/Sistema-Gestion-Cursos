@@ -1,4 +1,3 @@
-import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useState } from "react";
 import { Download } from "lucide-react";
 import { DataTable, Screen, Section, SidePanel, Status } from "../../components/board/BoardPrimitives.jsx";
@@ -46,12 +45,12 @@ export function TutorReportsPage({ notify }) {
     <Screen className="reference-tutor-reports" title="Mis reportes" subtitle="Genera y exporta en un clic" aside={
       <SidePanel title="Filtros" subtitle="Antes de generar">
         <Section marker="A" title="Alcance">
-          <LabelInput className="reference-board-field">Postulante<select value={applicantId} onChange={(event) => setApplicantId(event.target.value)}><option value="todos">Todos</option>{applicants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></LabelInput>
+          <label className="reference-board-field">Postulante<select value={applicantId} onChange={(event) => setApplicantId(event.target.value)}><option value="todos">Todos</option>{applicants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           <div className="tutor-report-dates">
-            <LabelInput className="reference-board-field">Desde<input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></LabelInput>
-            <LabelInput className="reference-board-field">Hasta<input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></LabelInput>
+            <label className="reference-board-field">Desde<input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
+            <label className="reference-board-field">Hasta<input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></label>
           </div>
-          <LabelInput className="reference-board-field">Formato<select value={format} onChange={(event) => setFormat(event.target.value)}><option>Excel</option><option>PDF</option></select></LabelInput>
+          <label className="reference-board-field">Formato<select value={format} onChange={(event) => setFormat(event.target.value)}><option>Excel</option><option>PDF</option></select></label>
           <button type="button" className="reference-board-primary-action tutor-report-generate" onClick={generate}>Generar reporte</button>
         </Section>
       </SidePanel>

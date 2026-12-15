@@ -1,4 +1,3 @@
-import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useState } from "react";
 import { Avatar } from "../../components/ui.jsx";
 import { DataTable, Screen, Section, SidePanel, Status } from "../../components/board/BoardPrimitives.jsx";
@@ -65,8 +64,8 @@ export function ApplicantTutorPage({ notify, showForm }) {
       </Section>
       <Section marker="3" title="Agendar reunión" hint="Elige día y medio">
         <div className="applicant-meeting-fields">
-          <LabelInput className="reference-board-field">Fecha<input id="applicant-meeting-date" type="date" value={meetingDate} onChange={(event) => setMeetingDate(event.target.value)} /></LabelInput>
-          <LabelInput className="reference-board-field">Hora<input type="time" value={meetingTime} onChange={(event) => setMeetingTime(event.target.value)} /></LabelInput>
+          <label className="reference-board-field">Fecha<input id="applicant-meeting-date" type="date" value={meetingDate} onChange={(event) => setMeetingDate(event.target.value)} /></label>
+          <label className="reference-board-field">Hora<input type="time" value={meetingTime} onChange={(event) => setMeetingTime(event.target.value)} /></label>
         </div>
         <div className="applicant-tutor-contact-actions applicant-meeting-types">{["Videoconferencia", "Presencial", "Llamada"].map((type) => <button type="button" key={type} className={meetingType === type ? "active" : ""} onClick={() => setMeetingType(type)} aria-pressed={meetingType === type}>{type}</button>)}</div>
         <button type="button" className="reference-board-primary-action applicant-meeting-submit" onClick={requestMeeting}>Solicitar reunión</button>

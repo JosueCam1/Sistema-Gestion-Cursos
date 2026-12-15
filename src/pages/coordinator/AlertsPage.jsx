@@ -1,4 +1,3 @@
-import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useState } from 'react';
 import { ArrowRight, Download, FileBarChart2, FileText, MessageCircle, Plus, UserRound, Users } from 'lucide-react';
 import { Screen, Section, SidePanel, DataTable, Status, Toggle } from '../../components/board/BoardPrimitives.jsx';
@@ -39,10 +38,10 @@ export function AlertsReferencePage({ actions }) {
             ))}
           </Section>
           <Section marker="B" title="Plantilla">
-            <LabelInput className="reference-board-field">
+            <label className="reference-board-field">
               Asunto
               <input defaultValue="Tu plazo vence pronto" />
-            </LabelInput>
+            </label>
             <button
               className="reference-board-primary-action"
               type="button"

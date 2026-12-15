@@ -1,16 +1,16 @@
 import { LabelInput } from "../components/ui/LabelInput.jsx";
-import "./AuthScreen.css";
 import { useEffect, useState } from "react";
-import { ArrowRight, CheckCircle2, Info, Mail, LockKeyhole, Eye, EyeOff } from "lucide-react";
+import { ArrowRight, CheckCircle2, Eye, EyeOff, Info, LockKeyhole, Mail } from "lucide-react";
 import { apiRequest } from "../services/apiClient.js";
+import "./AuthScreen.css";
 
 export function AuthScreen({ onLogin, notify, connected = false, busy = false, error = "" }) {
   const [view, setView] = useState("login");
-  const [showPassword, setShowPassword] = useState(false);
   const [demoRole, setDemoRole] = useState("coordinador");
   const [signupEnabled, setSignupEnabled] = useState(false);
   const [signupBusy, setSignupBusy] = useState(false);
   const [signupMessage, setSignupMessage] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   useEffect(() => {
     if (!connected) return;
     const controller = new AbortController();
@@ -98,7 +98,7 @@ export function AuthScreen({ onLogin, notify, connected = false, busy = false, e
           </h2>
           <p>
             {view === "login"
-              ? "Ingresa con tu correo institucional para continuar."
+              ? "Ingresa con tus credenciales institucionales para continuar."
               : view === "recover"
                 ? connected ? "Te indicamos cómo volver a entrar al portal."
                             : "Te enviaremos instrucciones al correo asociado a tu cuenta."
@@ -146,39 +146,43 @@ export function AuthScreen({ onLogin, notify, connected = false, busy = false, e
                 />
               </LabelInput>
             )}
-            <LabelInput className="field">
-              <span>Correo electrónico</span>
-              <div className="auth-input-icon"><Mail size={17} aria-hidden="true" />
-              <input
-                required
-                type="email"
-                name="email"
-                maxLength={254}
-                autoComplete={connected ? "username" : "email"}
-                placeholder="nombre@institucion.edu.ec"
-              /></div>
-            </LabelInput>
-            {view !== "recover" && (
-              <LabelInput className="field">
-                <span>Contraseña</span>
-                <div className="auth-input-icon"><LockKeyhole size={17} aria-hidden="true" />
+            <label className="field">
+              <span>{view === "login" ? "Usuario" : "Correo electrónico"}</span>
+              <div className="auth-input-icon">
+                <Mail size={17} aria-hidden="true" />
                 <input
                   required
-                  type={showPassword ? "text" : "password"}
-                  name="password"
-                  maxLength={256}
-                  autoComplete={
-                    view === "login" ? "current-password" : "new-password"
-                  }
-                  placeholder="Ingresa tu contraseña"
-                  minLength={connected ? undefined : 8}
+                  type="email"
+                  name="email"
+                  maxLength={254}
+                  autoComplete={connected ? "username" : "email"}
+                  placeholder="nombre@uide.edu.ec"
                 />
-                <button type="button" className="password-toggle"
-                  onClick={() => setShowPassword(value => !value)}
-                  aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}>
-                  {showPassword ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
-                </button></div>
-              </LabelInput>
+              </div>
+            </label>
+            {view !== "recover" && (
+              <label className="field">
+                <span>Contraseña</span>
+                <div className="auth-input-icon">
+                  <LockKeyhole size={17} aria-hidden="true" />
+                  <input
+                    required
+                    type={view === "login" && showPassword ? "text" : "password"}
+                    name="password"
+                    maxLength={256}
+                    autoComplete={view === "login" ? "current-password" : "new-password"}
+                    placeholder="Ingresa tu contraseña"
+                    minLength={connected ? undefined : 8}
+                  />
+                  {view === "login" && (
+                    <button type="button" className="password-toggle"
+                      aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
+                      onClick={() => setShowPassword(visible => !visible)}>
+                      {showPassword ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
+                    </button>
+                  )}
+                </div>
+              </label>
             )}
             {view === "login" && (
               <button
@@ -204,7 +208,8 @@ export function AuthScreen({ onLogin, notify, connected = false, busy = false, e
             </button>
           </form>}
           {connected ? (signupEnabled ? view === "login" && <div className="auth-switch">
-            <button onClick={() => { setSignupMessage(""); setView("register"); }} type="button">Registrarme como postulante</button>
+            ¿Aún no tienes cuenta?{" "}
+            <button onClick={() => { setSignupMessage(""); setView("register"); }} type="button">Regístrate</button>
           </div> : <p className="auth-demo-note"><Info size={14} /> Usa la cuenta que te asignó coordinación.</p>) : <>
           <div className="auth-switch">
             {view === "login" ? (
@@ -247,7 +252,7 @@ export function AuthScreen({ onLogin, notify, connected = false, busy = false, e
           </>}
         </div>
         <footer className="auth-footer">
-          © 2026 Impulso · Ayuda y privacidad
+          © 2026. Desarrollado por estudiantes.
         </footer>
       </section>
     </main>

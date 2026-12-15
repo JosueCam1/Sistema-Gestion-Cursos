@@ -1,4 +1,3 @@
-import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useMemo, useState } from "react";
 import { Check, FileDown, MessageSquareText } from "lucide-react";
 import { Section, SidePanel, Status } from "../../components/board/BoardPrimitives.jsx";
@@ -118,8 +117,8 @@ export function TutorApplicantsPage({ showForm, notify }) {
         </Section>
         <Section marker="2" title="Registrar seguimiento" hint={`${selectedApplicant.name} · N.º ${selectedApplicant.id.replace("POS-", "")}`}>
           <div className="tutor-followup-fields">
-            <LabelInput className="reference-board-field">Fecha<input type="date" value={draft.date} onChange={updateDraft("date")} /></LabelInput>
-            <LabelInput className="reference-board-field">Hora<input type="time" value={draft.time} onChange={updateDraft("time")} /></LabelInput>
+            <label className="reference-board-field">Fecha<input type="date" value={draft.date} onChange={updateDraft("date")} /></label>
+            <label className="reference-board-field">Hora<input type="time" value={draft.time} onChange={updateDraft("time")} /></label>
           </div>
           <div className="tutor-followup-contact">
             <span>Tipo de contacto</span>
@@ -130,10 +129,10 @@ export function TutorApplicantsPage({ showForm, notify }) {
             </div>
           </div>
           <div className="tutor-followup-fields">
-            <LabelInput className="reference-board-field">Resultado del contacto<textarea value={draft.result} onChange={updateDraft("result")} rows="3" /></LabelInput>
-            <LabelInput className="reference-board-field">Compromisos adquiridos<textarea value={draft.commitment} onChange={updateDraft("commitment")} rows="3" /></LabelInput>
-            <LabelInput className="reference-board-field">Observaciones y recomendaciones<textarea value={draft.notes} onChange={updateDraft("notes")} rows="3" /></LabelInput>
-            <LabelInput className="reference-board-field">Próxima acción<input value={draft.next} onChange={updateDraft("next")} placeholder="Ej.: llamar el 21/11" /></LabelInput>
+            <label className="reference-board-field">Resultado del contacto<textarea value={draft.result} onChange={updateDraft("result")} rows="3" /></label>
+            <label className="reference-board-field">Compromisos adquiridos<textarea value={draft.commitment} onChange={updateDraft("commitment")} rows="3" /></label>
+            <label className="reference-board-field">Observaciones y recomendaciones<textarea value={draft.notes} onChange={updateDraft("notes")} rows="3" /></label>
+            <label className="reference-board-field">Próxima acción<input value={draft.next} onChange={updateDraft("next")} placeholder="Ej.: llamar el 21/11" /></label>
           </div>
           <div className="tutor-followup-actions">
             <button type="button" className="reference-board-outline-action" onClick={saveDraft}>Guardar borrador</button>

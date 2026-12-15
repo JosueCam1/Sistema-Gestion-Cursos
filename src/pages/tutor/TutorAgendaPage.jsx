@@ -1,4 +1,3 @@
-import { LabelInput } from "../../components/ui/LabelInput.jsx";
 import { useMemo, useState } from "react";
 import { CalendarPlus } from "lucide-react";
 import { Avatar } from "../../components/ui.jsx";
@@ -51,13 +50,13 @@ export function TutorAgendaPage({ notify }) {
       <SidePanel title="Nuevo contacto" subtitle="Programa un seguimiento">
         <form onSubmit={schedule}>
           <Section marker="A" title="Datos">
-            <LabelInput className="reference-board-field">Postulante<select value={draft.applicant} onChange={update("applicant")}>{applicants.map((item) => <option key={item.id}>{item.name}</option>)}</select></LabelInput>
+            <label className="reference-board-field">Postulante<select value={draft.applicant} onChange={update("applicant")}>{applicants.map((item) => <option key={item.id}>{item.name}</option>)}</select></label>
             <div className="tutor-agenda-date-fields">
-              <LabelInput className="reference-board-field">Fecha<input type="date" value={draft.date} onChange={update("date")} required /></LabelInput>
-              <LabelInput className="reference-board-field">Hora<input type="time" value={draft.time} onChange={update("time")} required /></LabelInput>
+              <label className="reference-board-field">Fecha<input type="date" value={draft.date} onChange={update("date")} required /></label>
+              <label className="reference-board-field">Hora<input type="time" value={draft.time} onChange={update("time")} required /></label>
             </div>
             <div className="tutor-contact-options">{["Llamada", "Correo", "WhatsApp"].map((medium) => <button key={medium} type="button" className={draft.medium === medium ? "active" : ""} onClick={() => setDraft((current) => ({ ...current, medium }))} aria-pressed={draft.medium === medium}>{medium}</button>)}</div>
-            <LabelInput className="reference-board-field tutor-agenda-reason">Motivo<input value={draft.reason} onChange={update("reason")} placeholder="Tema para revisar" /></LabelInput>
+            <label className="reference-board-field tutor-agenda-reason">Motivo<input value={draft.reason} onChange={update("reason")} placeholder="Tema para revisar" /></label>
             <button className="reference-board-primary-action" type="submit">Agendar</button>
           </Section>
           <Section marker="B" title="Recordatorios"><Toggle label="Recordarme 1 día antes" checked={reminder} onChange={() => setReminder((current) => !current)} /></Section>
