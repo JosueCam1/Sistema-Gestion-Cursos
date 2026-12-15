@@ -14,7 +14,7 @@ solo para cuentas no vinculadas o cuando se desactiva el modo.
    El script crea y selecciona un nombre de base fijo: no lo ejecutes sobre una
    instancia con la base del equipo. Ejecuta luego
    [portal_adjuntos.sql](portal_adjuntos.sql) en esa misma base de pruebas.
-   Solo agrega dos tablas auxiliares: adjuntos privados y control de envíos.
+   Agrega las tablas auxiliares de adjuntos privados, control de envíos y detalle de seguimiento.
 2. En una **segunda base de pruebas**, migra el portal con
    `python -m alembic upgrade head`. Crea una cuenta administrativa local para
    inicializar el portal. En su configuración privada:
@@ -28,7 +28,7 @@ solo para cuentas no vinculadas o cuando se desactiva el modo.
    vínculo usa ID fuente, correo y rol; no copia contraseñas ni habilita WhatsApp.
    Asigna una contraseña del portal desde la cuenta local. Para cuentas nuevas
    creadas en Admisiones, repite el aprovisionamiento antes de intentar acceder.
-   No hay inscripción pública de **cuentas** sin autorización de administración.
+   El autorregistro de postulantes se habilita mediante la configuración de verificación por correo.
 4. Arranca FastAPI y el frontend en modo conectado con `VITE_USE_BACKEND=true`.
    Las cuentas vinculadas abren Admisiones; NORA requiere su propio número
    verificado. Mantén apagadas las credenciales y los envíos reales durante la prueba.
@@ -77,8 +77,9 @@ El módulo no concede permisos a usuarios sin vínculo, ni deja usar rutas
 académicas antiguas a una cuenta reasignada a Admisiones. Aún hacen falta
 probar el DDL y las operaciones en **SQL Server**, acordar políticas operativas
 de documentos e identidad y validar SMTP/Meta con números de prueba antes
-de habilitar el sistema real. El reporte implementado es CSV, no PDF/Excel
-nativo. Las pruebas automatizadas usan una adaptación del DDL a SQLite.
+de habilitar el sistema real. La matriz y los seguimientos se exportan a CSV y
+el informe individual se exporta a PDF. Las pruebas automatizadas usan una
+adaptación del DDL a SQLite.
 # Alcance, aula y reportes
 
 - En **Admisiones → Configuración**, Administración puede crear el parámetro
@@ -107,3 +108,28 @@ nativo. Las pruebas automatizadas usan una adaptación del DDL a SQLite.
   procesa con el trabajador de Admisiones (`ACADEMIC_EMAIL_NATIVE_ENABLED=true`).
 - **Inscripciones** contiene la matriz CSV y el PDF individual. **Seguimiento** permite filtrar
   contactos, eventos y estados de envío por inscripción y descargar el detalle CSV.
+
+## Datos ficticios de la demostración
+
+Para SQL Server, ejecuta [seed_admisiones_demo.sql](seed_admisiones_demo.sql)
+después del esquema y las tablas auxiliares, dentro de una base de pruebas
+nueva. Incluye los cuatro roles, programas, un curso con actividad, dos
+inscripciones y evidencia ficticia. Completa el puente de cuentas descrito
+arriba para iniciar sesión desde el portal.
+
+Para recrear la misma demostración local con SQLite, instala
+`backend/requirements-dev.txt`. Desde la raíz compila el frontend en PowerShell:
+
+```powershell
+$env:VITE_USE_BACKEND = 'true'
+$env:VITE_WHATSAPP_PILOT = 'true'
+npm run build -- --outDir backend/.venv/admissions-build
+```
+
+Desde `backend/` ejecuta `python run_admissions_demo.py 55732`. El comando
+crea dos bases SQLite aisladas, vincula las cuentas ficticias y sirve el portal
+en `http://127.0.0.1:55732/` con correo y WhatsApp simulados. También puedes
+ejecutarlo con `--seed-only` para generar únicamente las bases. En esta
+demostración local puedes iniciar sesión como `admin@example.com`,
+`coord@example.com`, `tutor@example.com` o `aspirante@example.com` con
+`fictional-Native-Test-2026!`.
