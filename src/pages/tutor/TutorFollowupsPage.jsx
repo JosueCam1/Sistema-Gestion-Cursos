@@ -3,6 +3,42 @@ import { Check, Eye } from "lucide-react";
 import { Avatar } from "../../components/ui.jsx";
 import { DataTable, Screen, Section, SidePanel, Status } from "../../components/board/BoardPrimitives.jsx";
 import { applicants } from "../../data/demoData.js";
+import { apiBaseUrl } from "../../services/apiClient.js";
+
+const caseStates = {ABIERTO: "Abierto", EN_SEGUIMIENTO: "En seguimiento", RESUELTO: "Resuelto", CRITICO: "Crítico"};
+
+export function ConnectedTutorFollowups({ workspace, onOpenCase }) {
+  const [filter, setFilter] = useState("");
+  const [selection, setSelection] = useState(null);
+  const rows = workspace.followups.filter(row => !filter || row.ESTADO_CASO === filter);
+  const selected = rows.find(row => row.ID_SEGUIMIENTO === selection) ?? rows[0];
+  const enrollment = id => workspace.enrollments.find(row => row.ID_INSCRIPCION === id);
+  const attachment = workspace.evidence.find(row => row.ID_EVIDENCIA === selected?.ID_EVIDENCIA_ASOCIADA && row.HAS_FILE);
+  return <Screen className="reference-tutor-followups" title="Casos de seguimiento" subtitle="Historial por postulante" aside={
+    <SidePanel title="Trazabilidad" subtitle={selected ? `Seguimiento ${selected.ID_SEGUIMIENTO}` : "Selecciona un seguimiento"}>
+      <Section marker="A" title="Historial cronológico">
+        {selected && <button type="button" className="reference-board-outline-action tutor-side-action" onClick={() => onOpenCase(selected.ID_INSCRIPCION)}>Ver historial del caso</button>}
+      </Section>
+      {attachment && <Section marker="B" title="Evidencia asociada"><a href={`${apiBaseUrl.replace(/\/$/, "")}/admissions/files/evidence/${attachment.ID_EVIDENCIA}`}>{attachment.NOMBRE_ARCHIVO}</a></Section>}
+    </SidePanel>
+  }>
+    <Section marker="1" title="Mis casos" hint="Estado del caso">
+      <div className="tutor-case-filters">{[["", "Todos"], ...Object.entries(caseStates)].map(([value, label]) =>
+        <button type="button" key={value} className={filter === value ? "active" : ""} onClick={() => setFilter(value)} aria-pressed={filter === value}>{label}</button>)}</div>
+      <DataTable caption="Seguimientos registrados" headings={["N.º", "Postulante", "Medio", "Resultado", "Estado"]} rows={rows.map(row => [
+        <button type="button" key={row.ID_SEGUIMIENTO} className="reference-board-outline-action" aria-pressed={selected?.ID_SEGUIMIENTO === row.ID_SEGUIMIENTO} onClick={() => setSelection(row.ID_SEGUIMIENTO)}>#{row.ID_SEGUIMIENTO}</button>,
+        enrollment(row.ID_INSCRIPCION)?.NOMBRE_POSTULANTE ?? `Inscripción ${row.ID_INSCRIPCION}`, row.TIPO_CONTACTO,
+        <Status key={row.ID_SEGUIMIENTO} tone={row.SIN_RESPUESTA ? "warning" : "success"}>{row.RESULTADO_CONTACTO}</Status>, caseStates[row.ESTADO_CASO],
+      ])} />
+      {!rows.length && <p>No hay seguimientos para este filtro.</p>}
+    </Section>
+    {selected && <Section marker="2" title={`Detalle del seguimiento ${selected.ID_SEGUIMIENTO}`} hint={`${selected.FECHA_CONTACTO} · ${selected.HORA_CONTACTO}`}>
+      <dl>{[["Acción", selected.ACCION], ["Observaciones", selected.OBSERVACIONES], ["Compromisos", selected.COMPROMISOS],
+        ["Recomendaciones", selected.RECOMENDACIONES], ["Respuesta", selected.RESPUESTA_POSTULANTE], ["Próxima acción", selected.PROXIMA_ACCION]]
+        .filter(([, value]) => value).map(([label, value]) => <div key={label}><dt><strong>{label}</strong></dt><dd>{value}</dd></div>)}</dl>
+    </Section>}
+  </Screen>;
+}
 
 const initialCases = [
   { id: "0042", applicant: applicants[0], medium: "Llamada", result: "Sin respuesta", state: "Abierto", commitment: "", notes: "", next: "Llamar el 21/11", history: [["19 nov · 10:30", "Llamada sin respuesta"], ["18 nov · 09:00", "Correo de alerta (5 días)"], ["15 nov", "Riesgo medio pasa a alto"]] },

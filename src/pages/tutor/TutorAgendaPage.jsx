@@ -15,6 +15,34 @@ const initialEvents = [
 const defaultDraft = { applicant: applicants[0].name, date: "2026-11-21", time: "10:00", medium: "Llamada", reason: "" };
 const dateLabel = (value) => new Date(`${value}T12:00:00`).toLocaleDateString("es-EC", { weekday: "short", day: "2-digit", month: "short" });
 
+export function ConnectedTutorAgenda({ workspace, onOpenCase }) {
+  const [selected, setSelected] = useState("");
+  const today = new Intl.DateTimeFormat("en-CA", {timeZone: "America/Guayaquil"}).format(new Date());
+  const current = workspace.enrollments.filter(row => row.ESTADO_PROCESO === "EN_CURSO");
+  const items = current.filter(row => !selected || String(row.ID_INSCRIPCION) === selected).flatMap(row =>
+    workspace.catalog.activities.filter(item => item.ID_CURSO === row.ID_CURSO && item.FECHA_LIMITE >= today &&
+      !workspace.evidence.some(file => file.ID_INSCRIPCION === row.ID_INSCRIPCION &&
+        file.ID_ACTIVIDAD === item.ID_ACTIVIDAD && file.ESTADO_REVISION !== "RECHAZADA"))
+      .map(item => ({...item, enrollment: row}))).sort((a, b) => a.FECHA_LIMITE.localeCompare(b.FECHA_LIMITE));
+  const table = (title, rows, marker) => <Section title={title} marker={marker} hint={`${rows.length} actividades`}>
+    <DataTable caption={title} headings={["Día", "Postulante", "Curso", "Actividad"]} rows={rows.map(item => [
+      dateLabel(item.FECHA_LIMITE),
+      <button type="button" key={`${item.enrollment.ID_INSCRIPCION}-${item.ID_ACTIVIDAD}`} className="reference-board-outline-action"
+        onClick={() => onOpenCase(item.enrollment.ID_INSCRIPCION)}>{item.enrollment.NOMBRE_POSTULANTE}</button>,
+      item.enrollment.NOMBRE_CURSO, item.TITULO,
+    ])} />
+  </Section>;
+  return <Screen className="reference-tutor-agenda" title="Agenda de tutoría" subtitle="Vencimientos de las inscripciones asignadas"
+    aside={<SidePanel title="Filtros" subtitle="Pendientes de entrega"><Section marker="A" title="Inscripción">
+      <label className="reference-board-field">Postulante<select value={selected} onChange={event => setSelected(event.target.value)}>
+        <option value="">Todas</option>{current.map(row => <option key={row.ID_INSCRIPCION} value={row.ID_INSCRIPCION}>{row.NOMBRE_POSTULANTE} · {row.NOMBRE_CURSO}</option>)}
+      </select></label>
+    </Section></SidePanel>}>
+    {table("Hoy", items.filter(item => item.FECHA_LIMITE === today), "1")}
+    {table("Próximos vencimientos", items.filter(item => item.FECHA_LIMITE > today), "2")}
+  </Screen>;
+}
+
 export function TutorAgendaPage({ notify }) {
   const [events, setEvents] = useState(initialEvents);
   const [draft, setDraft] = useState(defaultDraft);

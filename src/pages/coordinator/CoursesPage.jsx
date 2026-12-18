@@ -3,9 +3,9 @@ import { useState } from 'react';
 import { ArrowRight, Download, FileBarChart2, FileText, MessageCircle, Plus, UserRound, Users } from 'lucide-react';
 import { Screen, Section, SidePanel, DataTable, Status, Toggle } from '../../components/board/BoardPrimitives.jsx';
 
-export function CoursesReferencePage({ actions }) {
+export function CoursesReferencePage({ actions, workspace }) {
   const palette = ["#00747c", "#5d4393", "#ae367d", "#08774b"];
-  const [courseRows, setCourseRows] = useState([
+  const [demoCourses, setCourseRows] = useState([
     {
       id: "english",
       name: "Inglés",
@@ -44,7 +44,15 @@ export function CoursesReferencePage({ actions }) {
   const [isCreating, setIsCreating] = useState(false);
   const [weights, setWeights] = useState({ Inglés: 30, Mate: 40, Final: 30 });
   const [activeWeight, setActiveWeight] = useState("Mate");
-  const projects = [
+  const courseRows = workspace ? workspace.catalog.courses.map((row, index) => {
+    const activities = workspace.catalog.activities.filter(item => item.ID_CURSO === row.ID_CURSO);
+    const call = workspace.catalog.calls.find(item => item.ID_CONVOCATORIA === row.ID_CONVOCATORIA);
+    return {id: row.ID_CURSO, name: row.NOMBRE, deadline: row.FECHA_LIMITE, weight: activities.reduce((sum, item) => sum + Number(item.PONDERACION), 0),
+      detail: `${activities.length} actividades`, program: workspace.catalog.programs.find(item => item.ID_PROGRAMA === call?.ID_PROGRAMA)?.NOMBRE,
+      color: palette[index % palette.length]};
+  }) : demoCourses;
+  const projects = workspace ? workspace.catalog.activities.filter(row => !courseRows.some(course => course.id === selectedCourseId) || row.ID_CURSO === selectedCourseId)
+    .map(row => [row.TITULO, courseRows.find(course => course.id === row.ID_CURSO)?.name, row.PONDERACION, row.FECHA_LIMITE, row.FECHA_LIMITE, row.ID_ACTIVIDAD]) : [
     ["Diagnóstico", "Inglés", 15, "01 dic", "2026-12-01"],
     ["Propuesta", "Proyecto final", 30, "05 dic", "2026-12-05"],
     ["Certificado nivelación", "Matemática", 20, "10 dic", "2026-12-10"],
@@ -180,7 +188,7 @@ export function CoursesReferencePage({ actions }) {
                 aria-pressed={selectedCourseId === course.id}
               >
                 <span style={{ backgroundColor: course.color }}>
-                  <strong>{weights[course.weightKey]}%</strong>
+                  <strong>{course.weight ?? weights[course.weightKey]}%</strong>
                 </span>
                 <span className="reference-course-card-copy">
                   <b>{course.name}</b>
@@ -194,7 +202,7 @@ export function CoursesReferencePage({ actions }) {
           <button
             className="reference-create-course"
             type="button"
-            onClick={createCourse}
+            onClick={() => workspace ? actions.openOperations("cursos") : createCourse()}
           >
             <Plus size={18} /> Nuevo curso
           </button>
@@ -212,8 +220,8 @@ export function CoursesReferencePage({ actions }) {
                 </tr>
               </thead>
               <tbody>
-                {projects.map(([project, course, weight, due, iso]) => (
-                  <tr key={project}>
+                {projects.map(([project, course, weight, due, iso, id]) => (
+                  <tr key={id ?? project}>
                     <td>{project}</td>
                     <td>
                       <button
@@ -251,7 +259,10 @@ export function CoursesReferencePage({ actions }) {
           <h2>{isCreating ? "Nuevo curso" : "Configurar curso"}</h2>
           <p>Plazos y pesos</p>
         </header>
-        <form onSubmit={saveCourse}>
+        {workspace ? <Section marker="A" title={selectedCourse?.name ?? "Cursos y actividades"}>
+          {selectedCourse && <p>{selectedCourse.program} · Fecha límite {selectedCourse.deadline}</p>}
+          <button className="reference-board-primary-action" type="button" onClick={() => actions.openOperations("cursos")}>Gestionar cursos, actividades y pesos</button>
+        </Section> : <form onSubmit={saveCourse}>
           <Section marker="A" title="Datos del curso">
             <label className="reference-board-field">
               Nombre del curso
@@ -347,7 +358,7 @@ export function CoursesReferencePage({ actions }) {
               Guardar curso
             </Button>
           </Section>
-        </form>
+        </form>}
       </aside>
     </div>
   );

@@ -1,6 +1,7 @@
 import { MetricCard } from "../components/coordinator/MetricCard.jsx";
 import { ExecutiveDashboardPage } from "./coordinator/ExecutiveDashboardPage.jsx";
 import { ProgramsReferencePage } from "./coordinator/ProgramsPage.jsx";
+import { TutorApplicantsPage } from "./tutor/TutorApplicantsPage.jsx";
 import { useState } from "react";
 import {
   Activity,
@@ -53,18 +54,23 @@ export function CoordinatorPage({
   route,
   filters,
   actions,
+  workspace,
+  onSessionExpired,
 }) {
+  const [caseId, setCaseId] = useState(null);
+  const openCase = id => { setCaseId(id); actions.navigate("seguimiento"); };
   if (route === "panel") return <ExecutiveDashboardPage actions={actions} />;
-  if (route === "programas") return <ProgramsReferencePage actions={actions} />;
-  if (route === "cursos") return <CoursesReferencePage actions={actions} />;
+  if (route === "programas") return <ProgramsReferencePage actions={actions} workspace={workspace} />;
+  if (route === "cursos") return <CoursesReferencePage actions={actions} workspace={workspace} />;
   if (route === "postulantes")
-    return <ApplicantsReferencePage filters={filters} actions={actions} />;
+    return <ApplicantsReferencePage filters={filters} actions={actions} workspace={workspace} onOpenCase={openCase} />;
   if (route === "seguimiento")
-    return <FollowupsReferencePage actions={actions} />;
-  if (route === "alertas") return <AlertsReferencePage actions={actions} />;
+    return <><FollowupsReferencePage actions={actions} workspace={workspace} onOpenCase={openCase} />
+      {workspace && <TutorApplicantsPage workspace={workspace} caseId={caseId} onSessionExpired={onSessionExpired} readOnly />}</>;
+  if (route === "alertas") return <AlertsReferencePage actions={actions} workspace={workspace} />;
   if (route === "reportes") return <ReportsReferencePage actions={actions} />;
-  if (route === "auditoria") return <AuditReferencePage actions={actions} />;
-  if (route === "ajustes") return <SettingsReferencePage actions={actions} />;
+  if (route === "auditoria") return <AuditReferencePage actions={actions} workspace={workspace} />;
+  if (route === "ajustes") return <SettingsReferencePage actions={actions} workspace={workspace} />;
   return (
     <EmptyState
       title="Sección no disponible"

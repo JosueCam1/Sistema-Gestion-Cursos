@@ -387,6 +387,7 @@ function applicantData(data) {
   ).sort((a, b) => a.FECHA_LIMITE.localeCompare(b.FECHA_LIMITE));
   return {
     portalNotices: data.notices,
+    portalTutorAssignments: data.enrollments,
     portalDeadlines: pending.filter(row => row.FECHA_LIMITE >= today).map(row => ({
       id: row.ID_ACTIVIDAD, name: row.TITULO, date: row.FECHA_LIMITE, iso: row.FECHA_LIMITE,
       days: Math.round((Date.parse(row.FECHA_LIMITE) - Date.parse(today)) / 86400000), course: courseNames.get(row.ID_CURSO),
@@ -403,10 +404,17 @@ function applicantData(data) {
       return {id: row.ID_ACTIVIDAD, title: row.TITULO, course: row.ID_CURSO, courseName: courseNames.get(row.ID_CURSO),
         due: row.FECHA_LIMITE, status: rejected ? "Rechazada" : "Pendiente", tone: rejected ? "high" : "neutral"};
     }),
+    portalEvidenceOptions: pending.filter(row => row.FECHA_LIMITE >= today).map(row => ({
+      id: row.ID_ACTIVIDAD, title: row.TITULO, course: courseNames.get(row.ID_CURSO),
+      enrollment: data.enrollments.find(item => item.ID_CURSO === row.ID_CURSO).ID_INSCRIPCION,
+      kind: row.TIPO === "PROYECTO" ? "PROYECTO" : "CERTIFICADO_PDF",
+    })),
+    portalEvidence: data.evidence,
+    portalPrograms: catalog.programs,
     portalChoices: catalog.courses.filter(course => !enrolled.has(course.ID_CURSO)).map(course => {
       const call = catalog.calls.find(row => row.ID_CONVOCATORIA === course.ID_CONVOCATORIA);
       const program = catalog.programs.find(row => row.ID_PROGRAMA === call?.ID_PROGRAMA);
-      return {id: course.ID_CURSO, name: course.NOMBRE, program: program?.NOMBRE};
+      return {id: course.ID_CURSO, name: course.NOMBRE, programId: program?.ID_PROGRAMA};
     }),
   };
 }
@@ -559,7 +567,8 @@ export default function App({ connection } = {}) {
   const liveBoard = connection && (["panel", "reportes"].includes(route) ||
     role === "administrador" && navItems.administrador.some(([id]) => id === route));
   const liveApplicant = connection && role === "postulante" ? applicantData(connection.workspace) : null;
-  const hasLiveApplicantView = liveApplicant && ["avance", "mis-cursos", "plazos", "avisos"].includes(route);
+  const hasLiveApplicantView = liveApplicant && ["avance", "mis-cursos", "evidencias", "plazos", "avisos", "mi-tutor"].includes(route);
+  const liveTutor = connection && role === "tutor" && route !== "plantillas";
   const portalNotices = connection ? connection.workspace.notices.map(item => ({
     id: item.ID_NOTIFICACION, title: item.ASUNTO, detail: item.ESTADO_ENVIO,
   })) : notifications;
@@ -1088,7 +1097,10 @@ export default function App({ connection } = {}) {
           {connection?.error && <p role="alert">{connection.error}</p>}
           {liveBoard ? <NativeAdmissions route={route} onNavigate={navigate} onOpenOperations={openOperations}
             onChange={connection.refreshWorkspace} onSessionExpired={connection.onSessionExpired} /> :
-          connection && route === "perfil" ? <OriginalConnectedProfile connection={connection} role={role} notify={notify} /> :
+          connection && route === "perfil" ? <>
+            <OriginalConnectedProfile connection={connection} role={role} notify={notify} />
+            {role === "postulante" && <NativeAdmissions route="perfil" onChange={connection.refreshWorkspace} onSessionExpired={connection.onSessionExpired} />}
+          </> :
           connection && route === "aula" ? <AcademicWorkspace
             profile={{...connection.profile, roles: connection.academicRoles, native_admissions: true}}
             onSessionExpired={connection.onSessionExpired} onOpenNora={() => navigate("nora")} /> :
@@ -1096,7 +1108,7 @@ export default function App({ connection } = {}) {
             onNavigate={page => navigate(({cursos: "mis-cursos", tareas: "evidencias", calendario: "plazos", avisos: "avisos"})[page] ?? "avance")} />
           : <>
           {connection && <section className="reference-board-section">
-            {!hasLiveApplicantView && <p>Vista de demostración. Abre las operaciones de Admisiones para trabajar con registros de tu cuenta.</p>}
+            {!hasLiveApplicantView && !liveTutor && role !== "coordinador" && <p>Vista de demostración. Abre las operaciones de Admisiones para trabajar con registros de tu cuenta.</p>}
             {nativeOperations[route] && <button type="button" className="reference-board-primary-action"
               aria-expanded={showOperations} onClick={() => setShowOperations(current => !current)}>
               {showOperations ? "Ocultar operaciones de Admisiones" : nativeOperations[route]}
@@ -1120,6 +1132,8 @@ export default function App({ connection } = {}) {
           {role === "coordinador" && route !== "perfil" && (
             <CoordinatorPage
               route={route}
+              workspace={connection?.workspace}
+              onSessionExpired={connection?.onSessionExpired}
               applicants={visibleApplicants}
               filters={{
                 filterRisk,
@@ -1129,7 +1143,7 @@ export default function App({ connection } = {}) {
                 searchTerm,
                 setSearchTerm,
               }}
-              actions={actions}
+              actions={{...actions, openOperations}}
               openApplicant={openApplicant}
             />
           )}
@@ -1144,12 +1158,19 @@ export default function App({ connection } = {}) {
               showForm={showForm}
               profile={profile}
               onProfileChange={setProfile}
-              actions={liveApplicant ? {...actions, navigate: openOperations} : actions}
+              actions={actions}
               {...liveApplicant}
               progressData={liveApplicant ? applicantProgress(connection, liveApplicant) : undefined}
               onEnroll={liveApplicant ? async id => {
                 await apiRequest("/admissions/me/enrollments", {method: "POST", headers: {"Content-Type": "application/json"},
                   body: JSON.stringify({course_id: id})});
+                await connection.refreshWorkspace();
+              } : undefined}
+              onUploadEvidence={liveApplicant ? async (activity, file) => {
+                const params = new URLSearchParams({filename: file.name, activity_id: activity.id,
+                  enrollment_id: activity.enrollment, kind: activity.kind});
+                await apiRequest(`/admissions/me/evidence?${params}`, {method: "POST",
+                  headers: {"Content-Type": "application/pdf"}, body: file});
                 await connection.refreshWorkspace();
               } : undefined}
             />
@@ -1170,8 +1191,12 @@ export default function App({ connection } = {}) {
             ) : (
               <TutorPage
                 route={route}
+                workspace={connection?.workspace}
+                refresh={connection?.refreshWorkspace}
+                onSessionExpired={connection?.onSessionExpired}
+                navigate={navigate}
                 showForm={showForm}
-                notify={notifyPreview}
+                notify={liveTutor ? notify : notifyPreview}
                 changeEvidence={changeEvidence}
                 reviewState={reviewState}
                 openApplicant={openApplicant}

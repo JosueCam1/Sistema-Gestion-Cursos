@@ -15,17 +15,19 @@ const initialActivities = [
 ];
 const availableCourses = ["Estadística", "Lectura académica", "Metodología de investigación"];
 
-export function ApplicantCoursesPage({ notify, actions, portalCourses, portalActivities, portalChoices, onEnroll }) {
+export function ApplicantCoursesPage({ notify, actions, portalCourses, portalActivities, portalPrograms, portalChoices, onEnroll }) {
   const [demoCourses, setCourses] = useState(initialCourses);
   const courses = portalCourses ?? demoCourses;
   const activities = portalActivities ?? initialActivities;
   const [selectedCourse, setSelectedCourse] = useState("todos");
   const [enrollCourse, setEnrollCourse] = useState("");
+  const [programId, setProgramId] = useState("");
   const [busy, setBusy] = useState(false);
   const [requirements, setRequirements] = useState([true, false, true]);
   const enrolledNames = new Set(courses.map((item) => item.name));
-  const choices = portalChoices ?? availableCourses.filter(name => !enrolledNames.has(name)).map(name => ({id: name, name}));
-  const enrollment = choices.find(course => String(course.id) === enrollCourse) ?? choices[0];
+  const choices = portalChoices ? portalChoices.filter(course => String(course.programId) === programId) :
+    availableCourses.filter(name => !enrolledNames.has(name)).map(name => ({id: name, name}));
+  const enrollment = choices.find(course => String(course.id) === enrollCourse) ?? (portalChoices ? undefined : choices[0]);
   const visibleActivities = useMemo(() => selectedCourse === "todos" ? activities : activities.filter((item) => item.course === selectedCourse), [activities, selectedCourse]);
   const enroll = async () => {
     if (!enrollment) return notify("Selecciona un curso disponible para inscribirte.");
@@ -49,8 +51,14 @@ export function ApplicantCoursesPage({ notify, actions, portalCourses, portalAct
     <Screen className="reference-applicant-courses" title="Mis cursos preparatorios" subtitle={portalCourses ? "Inscripciones de Admisiones" : "Maestría en Ingeniería de Software · 2026-II"} aside={
       <SidePanel title="Inscripción" subtitle="Programa y curso">
         <Section marker="A" title="Inscribirme">
-          <label className="reference-board-field">Programa de maestría<input value={portalChoices ? enrollment?.program ?? "" : "Ing. de Software"} readOnly /></label>
-          <label className="reference-board-field applicant-course-enroll-field">Curso preparatorio asignado<select value={enrollment?.id ?? ""} onChange={(event) => setEnrollCourse(event.target.value)}>{choices.length ? choices.map(course => <option key={course.id} value={course.id}>{course.name}</option>) : <option value="">No hay cursos disponibles</option>}</select></label>
+          <label className="reference-board-field">Programa de maestría{portalPrograms ? <select value={programId} onChange={event => { setProgramId(event.target.value); setEnrollCourse(""); }}>
+            <option value="">Selecciona un programa</option>
+            {portalPrograms.map(program => <option key={program.ID_PROGRAMA} value={program.ID_PROGRAMA}>{program.NOMBRE}</option>)}
+          </select> : <input value="Ing. de Software" readOnly />}</label>
+          <label className="reference-board-field applicant-course-enroll-field">Curso preparatorio asignado<select disabled={!choices.length || busy} value={enrollment?.id ?? ""} onChange={(event) => setEnrollCourse(event.target.value)}>
+            {(portalChoices || !choices.length) && <option value="">{choices.length ? "Selecciona un curso" : "No hay cursos disponibles"}</option>}
+            {choices.map(course => <option key={course.id} value={course.id}>{course.name}</option>)}
+          </select></label>
           <button type="button" className="reference-board-primary-action applicant-enroll-button" disabled={busy || !enrollment} onClick={enroll}><Plus size={16} /> Inscribirme a otro curso</button>
         </Section>
         <Section marker="B" title="Requisitos de aprobación">

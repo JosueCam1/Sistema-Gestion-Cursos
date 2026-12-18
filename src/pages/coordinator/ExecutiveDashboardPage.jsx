@@ -194,6 +194,26 @@ export function ExecutiveDashboardPage({ actions, data }) {
                 </tbody>
               </TableWrap>
             </section>
+            {data && <>
+              <section className="reference-section" aria-labelledby="activity-indicators">
+                <div className="reference-section-title"><h2 id="activity-indicators">Actividades y cumplimiento de fechas</h2></div>
+                <TableWrap caption="Actividades y cumplimiento de fechas">
+                  <thead><tr>{["Completadas", "En revisión", "Pendientes", "Vencidas", "A tiempo", "Fuera de plazo"]
+                    .map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+                  <tbody><tr>{["completed", "in_review", "pending", "overdue", "on_time", "late"]
+                    .map(key => <td key={key}>{data.activity[key]}</td>)}</tr></tbody>
+                </TableWrap>
+              </section>
+              <section className="reference-section" aria-labelledby="tutor-indicators">
+                <div className="reference-section-title"><h2 id="tutor-indicators">Seguimientos por tutor</h2></div>
+                <TableWrap caption="Seguimientos por tutor">
+                  <thead><tr><th scope="col">Tutor</th><th scope="col">Seguimientos</th><th scope="col">Sin respuesta</th></tr></thead>
+                  <tbody>{data.tutors.map((row, index) => <tr key={index}>
+                    <th scope="row">{row.name}</th><td>{row.total}</td><td>{row.unanswered}</td>
+                  </tr>)}</tbody>
+                </TableWrap>
+              </section>
+            </>}
           </article>
         </section>
         <aside className="support-column reference-aside">

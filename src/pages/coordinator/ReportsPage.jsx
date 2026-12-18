@@ -4,20 +4,26 @@ import { Screen, Section, SidePanel, DataTable, Status, Toggle } from '../../com
 
 export function ReportsReferencePage({ actions, connected }) {
   const [selected, setSelected] = useState("");
-  const [scheduleOpen, setScheduleOpen] = useState(false);
-  const [scheduleDraft, setScheduleDraft] = useState(null);
+  const [traceSelected, setTraceSelected] = useState("");
   if (connected) {
     const options = connected.enrollments;
     const enrollment = options.find(row => String(row.ID_INSCRIPCION) === selected) ?? options[0];
+    const traceUrl = format => {
+      const params = new URLSearchParams({format});
+      if (traceSelected) params.set("enrollment_id", traceSelected);
+      return `${connected.trace}?${params}`;
+    };
     const reports = [
-      ["PDF", "Individual", "Por inscripción", "#5d4393", enrollment && connected.pdf(enrollment.ID_INSCRIPCION)],
-      ["CSV", "Matriz consolidada", "Inscripciones", "#00747c", connected.matrix],
-      ["CSV", "Trazabilidad", "Contactos registrados", "#ae367d", connected.trace],
-      ["ALL", "Global", "Indicadores", "#08774b", connected.matrix],
+      ["PDF", "Individual", "Todos los cursos del postulante", "#5d4393", enrollment && connected.pdf(enrollment.ID_POSTULANTE)],
+      ["XLS", "Matriz consolidada", "Excel", "#00747c", connected.matrix + "?format=xlsx"],
+      ["PDF", "Matriz consolidada", "PDF", "#00747c", connected.matrix + "?format=pdf"],
+      ["XLS", "Trazabilidad", "Excel", "#ae367d", traceUrl("xlsx")],
+      ["PDF", "Trazabilidad", "PDF", "#ae367d", traceUrl("pdf")],
+      ["CSV", "Matriz consolidada", "CSV", "#08774b", connected.matrix],
     ];
     return <Screen className="reference-reports-view" title="Reportes" subtitle="Genera y exporta en un clic"
-      aside={<SidePanel title="Filtros del reporte" subtitle="Informe individual">
-        <Section marker="A" title="Alcance">
+      aside={<SidePanel title="Filtros del reporte" subtitle="Inscripciones visibles">
+        <Section marker="A" title="Informe individual">
           <label className="reference-board-field">Inscripción
             <select value={enrollment?.ID_INSCRIPCION ?? ""} onChange={event => setSelected(event.target.value)}>
               {options.length === 0 && <option value="">Sin inscripciones</option>}
@@ -26,37 +32,23 @@ export function ReportsReferencePage({ actions, connected }) {
               </option>)}
             </select>
           </label>
-          {enrollment && <a className="reference-board-primary-action" href={connected.pdf(enrollment.ID_INSCRIPCION)}>Generar reporte</a>}
+          {enrollment && <a className="reference-board-primary-action" href={connected.pdf(enrollment.ID_POSTULANTE)}>Generar reporte</a>}
         </Section>
-        <Section marker="B" title="Envío programado" hint="Borrador de demostración">
-          <Toggle label="Enviar matriz cada lunes" checked={scheduleDraft?.frequency === "Semanal"}
-            onChange={() => setScheduleOpen(true)} />
-          <button type="button" className="reference-board-outline-action" onClick={() => setScheduleOpen(!scheduleOpen)}>
-            Configurar envío
-          </button>
-          {scheduleOpen && <form onSubmit={event => {
-            event.preventDefault();
-            const values = new FormData(event.currentTarget);
-            setScheduleDraft({frequency: values.get("frequency"), recipient: values.get("recipient")});
-            setScheduleOpen(false);
-          }}>
-            <LabelInput className="reference-board-field">Frecuencia
-              <select name="frequency" defaultValue={scheduleDraft?.frequency}><option>Semanal</option><option>Mensual</option></select>
-            </LabelInput>
-            <LabelInput className="reference-board-field">Destinatario
-              <input type="email" name="recipient" defaultValue={scheduleDraft?.recipient} required />
-            </LabelInput>
-            <button className="reference-board-primary-action" type="submit">Guardar borrador</button>
-          </form>}
-          {scheduleDraft && <p role="status">Borrador {scheduleDraft.frequency.toLowerCase()} para {scheduleDraft.recipient}.</p>}
+        <Section marker="B" title="Informe de trazabilidad">
+          <label className="reference-board-field">Filtrar por inscripción
+            <select value={traceSelected} onChange={event => setTraceSelected(event.target.value)}>
+              <option value="">Todas</option>
+              {options.map(row => <option key={row.ID_INSCRIPCION} value={row.ID_INSCRIPCION}>{row.NOMBRE_POSTULANTE} · {row.NOMBRE_CURSO}</option>)}
+            </select>
+          </label>
         </Section>
       </SidePanel>}>
       <Section marker="1" title="Generar reporte" hint="Elige formato">
         <div className="reference-report-cards">{reports.map(([badge, title, detail, color, href]) => {
           const content = <><span style={{backgroundColor: color}}><strong>{badge}</strong></span>
             <span><b>{title}</b><small>{detail}</small></span></>;
-          return href ? <a className="reference-report-tile" key={title} href={href}>{content}</a> :
-            <button className="reference-report-tile" key={title} type="button" disabled>{content}</button>;
+          return href ? <a className="reference-report-tile" key={title + badge} href={href}>{content}</a> :
+            <button className="reference-report-tile" key={title + badge} type="button" disabled>{content}</button>;
         })}</div>
       </Section>
       <Section marker="2" title="Reportes recientes" hint="Exportaciones registradas">

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Download } from "lucide-react";
 import { DataTable, Screen, Section, SidePanel, Status } from "../../components/board/BoardPrimitives.jsx";
 import { applicants, followups } from "../../data/demoData.js";
+import { apiBaseUrl } from "../../services/apiClient.js";
 
 const reportOptions = [
   { id: "individual", badge: "PDF", name: "Individual", detail: "Por postulante", color: "violet" },
@@ -9,21 +10,37 @@ const reportOptions = [
   { id: "trace", badge: "PDF", name: "Trazabilidad", detail: "PDF o Excel", color: "magenta" },
 ];
 
-export function TutorReportsPage({ notify }) {
+export function TutorReportsPage({ notify, workspace }) {
   const [reportId, setReportId] = useState("matrix");
   const [applicantId, setApplicantId] = useState("todos");
   const [from, setFrom] = useState("2026-11-01");
   const [to, setTo] = useState("2026-11-20");
   const [format, setFormat] = useState("Excel");
-  const [recent, setRecent] = useState([
+  const [recent, setRecent] = useState(() => workspace ? [] : [
     { id: "matrix", name: "Matriz de mis postulantes", format: "Excel", date: "19 nov", applicantId: "todos" },
     { id: "individual", name: "Individual A. Paredes", format: "PDF", date: "18 nov", applicantId: "POS-0042" },
     { id: "trace", name: "Trazabilidad noviembre", format: "PDF", date: "15 nov", applicantId: "todos" },
   ]);
+  const options = workspace ? workspace.enrollments.map(row => ({id: String(row.ID_INSCRIPCION),
+    applicant: row.ID_POSTULANTE, name: `${row.NOMBRE_POSTULANTE} · ${row.NOMBRE_CURSO}`})) : applicants;
   const chosen = reportOptions.find((item) => item.id === reportId) ?? reportOptions[1];
   const generate = (reportIdOverride = reportId, formatOverride = format, applicantOverride = applicantId, record = true) => {
-    if (from > to) return notify("La fecha inicial debe ser anterior a la fecha final.");
     const report = reportOptions.find((item) => item.id === reportIdOverride) ?? chosen;
+    if (workspace) {
+      const selection = options.find(item => item.id === applicantOverride);
+      if (report.id === "individual" && !selection) return notify("Selecciona un postulante para el PDF individual.");
+      const root = `${apiBaseUrl.replace(/\/$/, "")}/admissions`;
+      const finalFormat = report.id === "individual" ? "PDF" : formatOverride;
+      const params = new URLSearchParams({format: finalFormat === "PDF" ? "pdf" : "xlsx"});
+      if (selection) params.set("enrollment_id", selection.id);
+      const path = report.id === "individual" ? `applicants/${selection.applicant}/report.pdf` :
+        `export/${report.id === "matrix" ? "enrollments" : "followups"}?${params}`;
+      if (record) setRecent(current => [{id: report.id, name: report.name, format: finalFormat,
+        date: new Date().toLocaleDateString("es-EC"), applicantId: applicantOverride}, ...current].slice(0, 4));
+      window.location.href = `${root}/${path}`;
+      return;
+    }
+    if (from > to) return notify("La fecha inicial debe ser anterior a la fecha final.");
     const selectedApplicants = applicants.filter((item) => applicantOverride === "todos" || item.id === applicantOverride);
     const rows = report.id === "trace"
       ? [["Postulante", "Medio", "Resultado", "Próxima acción"], ...followups.filter((item) => applicantOverride === "todos" || applicants.find((person) => person.name === item.person)?.id === applicantOverride).map((item) => [item.person, item.medium, item.result, item.next])]
@@ -45,20 +62,20 @@ export function TutorReportsPage({ notify }) {
     <Screen className="reference-tutor-reports" title="Mis reportes" subtitle="Genera y exporta en un clic" aside={
       <SidePanel title="Filtros" subtitle="Antes de generar">
         <Section marker="A" title="Alcance">
-          <label className="reference-board-field">Postulante<select value={applicantId} onChange={(event) => setApplicantId(event.target.value)}><option value="todos">Todos</option>{applicants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-          <div className="tutor-report-dates">
+          <label className="reference-board-field">{workspace ? "Inscripción" : "Postulante"}<select value={applicantId} onChange={(event) => setApplicantId(event.target.value)}><option value="todos">Todas</option>{options.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          {!workspace && <div className="tutor-report-dates">
             <label className="reference-board-field">Desde<input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
             <label className="reference-board-field">Hasta<input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></label>
-          </div>
-          <label className="reference-board-field">Formato<select value={format} onChange={(event) => setFormat(event.target.value)}><option>Excel</option><option>PDF</option></select></label>
-          <button type="button" className="reference-board-primary-action tutor-report-generate" onClick={generate}>Generar reporte</button>
+          </div>}
+          <label className="reference-board-field">Formato<select value={workspace && reportId === "individual" ? "PDF" : format} disabled={workspace && reportId === "individual"} onChange={(event) => setFormat(event.target.value)}><option>Excel</option><option>PDF</option></select></label>
+          <button type="button" className="reference-board-primary-action tutor-report-generate" onClick={() => generate()}>Generar reporte</button>
         </Section>
       </SidePanel>
     }>
       <Section marker="1" title="Generar reporte" hint="Elige formato">
         <div className="tutor-report-cards">{reportOptions.map((item) => <button type="button" key={item.id} className={`tutor-report-card ${item.color} ${reportId === item.id ? "selected" : ""}`} onClick={() => setReportId(item.id)} aria-pressed={reportId === item.id}>
           <span className="tutor-report-card-top"><strong>{item.badge}</strong></span>
-          <span className="tutor-report-card-copy"><b>{item.name}</b><small>{item.detail}</small></span>
+          <span className="tutor-report-card-copy"><b>{item.name}</b><small>{workspace && item.id === "matrix" ? "PDF o Excel" : item.detail}</small></span>
         </button>)}</div>
       </Section>
       <Section marker="2" title="Reportes recientes" hint={`Últimos ${recent.length}`}>

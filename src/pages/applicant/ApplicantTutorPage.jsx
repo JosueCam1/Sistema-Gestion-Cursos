@@ -12,7 +12,7 @@ const initialMeetings = [
   { date: "25 nov", title: "Entregar proyecto 2" },
 ];
 
-export function ApplicantTutorPage({ notify, showForm }) {
+export function ApplicantTutorPage({ notify, showForm, portalTutorAssignments, portalDeadlines, actions }) {
   const [contacts, setContacts] = useState(initialContacts);
   const [meetings, setMeetings] = useState(initialMeetings);
   const [meetingDate, setMeetingDate] = useState("2026-11-21");
@@ -34,6 +34,20 @@ export function ApplicantTutorPage({ notify, showForm }) {
   };
   const meetingRows = meetings.map((item) => [item.date, item.title]);
   const contactRows = contacts.map((item) => [item.date, item.medium, <Status key={`${item.date}-${item.medium}-${item.result}`} tone={item.result === "Respondió" ? "success" : "warning"}>{item.result}</Status>, item.commitment]);
+
+  if (portalTutorAssignments) return <Screen className="reference-applicant-tutor" title="Mi tutor" subtitle="Tutores de tus cursos preparatorios" aside={
+    <SidePanel title="Próximas actividades" subtitle="Fechas de entrega">
+      <Section marker="A" title="Pendientes"><div className="applicant-tutor-commitments">
+        {portalDeadlines.slice(0, 4).map(item => <div key={item.id}><strong>{item.date}</strong><span>{item.name}</span></div>)}
+        {!portalDeadlines.length && <p>Estás al día con tus próximos plazos.</p>}
+      </div><button type="button" className="reference-board-outline-action applicant-tutor-action" onClick={() => actions.navigate("plazos")}>Ver mis plazos</button></Section>
+    </SidePanel>
+  }>
+    <Section marker="1" title="Tutores asignados"><DataTable caption="Tutores por curso" headings={["Curso", "Programa", "Tutor"]}
+      rows={portalTutorAssignments.map(row => [row.NOMBRE_CURSO, row.NOMBRE_PROGRAMA, row.NOMBRE_TUTOR ?? "Pendiente de asignación"])} />
+      {!portalTutorAssignments.length && <p>Aún no tienes inscripciones.</p>}
+    </Section>
+  </Screen>;
 
   return (
     <Screen className="reference-applicant-tutor" title="Mi tutor" subtitle="Acompañamiento personalizado" aside={

@@ -714,6 +714,7 @@ const connectedRoutes = {
   alertas: "tracking", reportes: "reports", auditoria: "tracking", ajustes: "catalog",
   avance: "enrollments", "mis-cursos": "catalog", evidencias: "evidence",
   plazos: "deadlines", avisos: "tracking", "mi-tutor": "enrollments",
+  perfil: "profile",
   "tutor-postulantes": "enrollments", "tutor-seguimiento": "tracking", agenda: "deadlines",
   "tutor-alertas": "tracking", plantillas: "templates", "tutor-reportes": "reports",
   "admin-resumen": "overview", usuarios: "configuration", configuracion: "configuration",
@@ -766,42 +767,18 @@ function adminOverview(data, accounts) {
 }
 
 function dashboardData(data) {
-  const rows = data.enrollments;
-  const people = items => new Set(items.map(row => row.ID_POSTULANTE)).size;
-  const progress = items => items.length
-    ? Math.round(items.reduce((sum, row) => sum + Number(row.PORCENTAJE_AVANCE || 0), 0) / items.length) : 0;
-  const risk = row => row.RIESGO_CALCULADO ?? row.NIVEL_RIESGO;
-  const active = rows.filter(row => row.ESTADO_PROCESO === "EN_CURSO");
-  const atRisk = active.filter(row => ["ALTO", "MEDIO"].includes(risk(row)));
   const colors = ["#5E4396", "#00717C", "#B03A80", "#087548"];
-  const programs = data.catalog.programs.map((program, index) => {
-    const calls = new Set(data.catalog.calls.filter(call => call.ID_PROGRAMA === program.ID_PROGRAMA)
-      .map(call => call.ID_CONVOCATORIA));
-    const courses = new Set(data.catalog.courses.filter(course => calls.has(course.ID_CONVOCATORIA))
-      .map(course => course.ID_CURSO));
-    const members = rows.filter(row => courses.has(row.ID_CURSO));
-    return {name: program.NOMBRE, students: people(members), progress: progress(members),
-      atRisk: people(atRisk.filter(row => courses.has(row.ID_CURSO))), color: colors[index % colors.length]};
-  });
-  const submitted = new Set(data.evidence.filter(item => item.ESTADO_REVISION !== "RECHAZADA")
-    .map(item => `${item.ID_INSCRIPCION}:${item.ID_ACTIVIDAD}`));
   return {
-    students: people(rows), approved: people(rows.filter(row => row.ESTADO_PROCESO === "APROBADO")),
-    atRisk: people(atRisk), progress: progress(rows), programs,
-    courses: data.catalog.courses.filter(course => course.ACTIVO).length,
-    pending: active.reduce((total, row) => total + data.catalog.activities.filter(item =>
-      item.ID_CURSO === row.ID_CURSO && !submitted.has(`${row.ID_INSCRIPCION}:${item.ID_ACTIVIDAD}`)).length, 0),
-    followups: data.followups.length, unanswered: data.followups.filter(row => row.SIN_RESPUESTA).length,
-    attention: [...atRisk].sort((a, b) => Number(risk(b) === "ALTO") - Number(risk(a) === "ALTO")
-      || a.DIAS_RESTANTES - b.DIAS_RESTANTES).slice(0, 8).map(row => [
+    ...data,
+    programs: data.programs.map((program, index) => ({...program, color: colors[index % colors.length]})),
+    attention: data.attention.map(row => [
         row.NOMBRE_POSTULANTE, row.NOMBRE_PROGRAMA, `${row.PORCENTAJE_AVANCE}%`,
-        row.DIAS_RESTANTES, row.NOMBRE_TUTOR ?? "—", risk(row) === "ALTO" ? "Alto" : "Medio",
+        row.DIAS_RESTANTES, row.NOMBRE_TUTOR ?? "—", row.RIESGO_CALCULADO === "ALTO" ? "Alto" : "Medio",
       ]),
     risks: [["Alto", "ALTO", "high"], ["Medio", "MEDIO", "medium"], ["Bajo", "BAJO", "low"]]
-      .map(([label, value, tone]) => [label, people(active.filter(row => risk(row) === value)), tone]),
-    deadlines: [15, 10, 5, 3, 1].map(days => [days, people(active.filter(row => row.DIAS_RESTANTES === days)),
+      .map(([label, value, tone]) => [label, data.risks[value] ?? 0, tone]),
+    deadlines: [15, 10, 5, 3, 1].map(days => [days, data.deadlines[days],
       days <= 3 ? "danger" : days === 5 ? "warning" : "neutral"]),
-    history: data.history.slice(0, 5),
   };
 }
 
@@ -811,9 +788,11 @@ export function NativeAdmissions({ onSessionExpired, route, onNavigate, onOpenOp
   const [state, setState] = useState({data: null, loading: true, error: null, success: false});
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
+  const showDashboard = route === "panel";
   const load = useCallback(async (signal, announce = false) => {
     try {
-      const data = await apiRequest(ROOT + "/workspace", {signal});
+      const data = showDashboard ? {role: "COORDINADOR", dashboard: await apiRequest(ROOT + "/dashboard", {signal})}
+        : await apiRequest(ROOT + "/workspace", {signal});
       if (!signal?.aborted) setState({data, loading: false, error: null, success: announce});
       return true;
     } catch (error) {
@@ -822,7 +801,7 @@ export function NativeAdmissions({ onSessionExpired, route, onNavigate, onOpenOp
       setState(prev => ({...prev, loading: false, error, success: false}));
       return false;
     }
-  }, [onSessionExpired]);
+  }, [onSessionExpired, showDashboard]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -910,20 +889,21 @@ export function NativeAdmissions({ onSessionExpired, route, onNavigate, onOpenOp
       enrollments: data.enrollments,
       matrix: exportUrl("enrollments"),
       trace: exportUrl("followups"),
-      pdf: id => apiBaseUrl.replace(/\/$/, "") + ROOT + `/enrollments/${id}/report.pdf`,
+      pdf: id => apiBaseUrl.replace(/\/$/, "") + ROOT + `/applicants/${id}/report.pdf`,
       history: data.audit.filter(event => event.ACCION === "EXPORT").map(event =>
         [event.TABLA_AFECTADA, auditDate(event.CREADO_EN), auditActor(accounts, event.ID_USUARIO)]),
     }} />;
   }
   if (route === "panel" && data.role === "COORDINADOR") return <ExecutiveDashboardPage
-    data={dashboardData(data)} actions={{navigate: onNavigate,
+    data={dashboardData(data.dashboard)} actions={{navigate: onNavigate,
       showForm: title => (onOpenOperations ?? onNavigate)(title.startsWith("Reasignar") ? "postulantes" : "alertas"),
       exportCsv: () => { window.location.href = exportUrl("enrollments"); }}} />;
   if (route === "reportes" && manage) return <ReportsReferencePage connected={{
     enrollments: data.enrollments, matrix: exportUrl("enrollments"), trace: exportUrl("followups"),
-    pdf: id => apiBaseUrl.replace(/\/$/, "") + ROOT + `/enrollments/${id}/report.pdf`,
-    history: [],
+    pdf: id => apiBaseUrl.replace(/\/$/, "") + ROOT + `/applicants/${id}/report.pdf`,
+    history: data.report_history.map(event => [event.TABLA_AFECTADA, auditDate(event.CREADO_EN), "Mi cuenta"]),
   }} />;
+  if (route === "perfil" && applicant) return <>{feedback}<Profile data={data} busy={busy} perform={perform} upload={upload} /></>;
   if (!current) return <p role="alert">{say("No tienes una cuenta de admisiones habilitada.")}</p>;
 
   return <div className="adm-module">
@@ -967,6 +947,8 @@ export function NativeAdmissions({ onSessionExpired, route, onNavigate, onOpenOp
     {current === "reports" && <section className="card adm-card"><Heading title={say("Reportes")} />
       {manage && <p><a href={exportUrl("enrollments")}>{say("Exportar inscripciones CSV")}</a></p>}
       <a href={exportUrl("followups")}>{say("Exportar seguimientos CSV")}</a>
+      <p><a href={exportUrl("followups") + "?format=xlsx"}>{say("Exportar seguimientos Excel")}</a></p>
+      <p><a href={exportUrl("followups") + "?format=pdf"}>{say("Exportar seguimientos PDF")}</a></p>
     </section>}
     {current === "profile" && applicant && <Profile data={data} busy={busy} perform={perform} upload={upload} />}
     {current === "enrollments" && <Enrollments data={data} applicant={applicant} manage={manage} busy={busy} perform={perform} />}

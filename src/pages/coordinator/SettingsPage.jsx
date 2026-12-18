@@ -2,13 +2,22 @@ import { useState } from 'react';
 import { ArrowRight, Download, FileBarChart2, FileText, MessageCircle, Plus, UserRound, Users } from 'lucide-react';
 import { Screen, Section, SidePanel, DataTable, Status, Toggle } from '../../components/board/BoardPrimitives.jsx';
 
-export function SettingsReferencePage({ actions }) {
+export function SettingsReferencePage({ actions, workspace }) {
   const users = [
     ["MT", "M. Torres", "Tutor", "Activo"],
     ["CV", "C. Vega", "Tutor", "Activo"],
     ["C", "Coordinación", "Coordinador", "Activo"],
     ["RL", "R. León", "Tutor", "Inactivo"],
   ];
+  if (workspace) return <Screen className="reference-settings-view" title="Ajustes del sistema" subtitle="Alcance y configuración académica"
+    aside={<SidePanel title="Acceso" subtitle="Coordinación"><Section marker="A" title="Alcance">
+      <p>{workspace.program_scope == null ? "Alcance global" : workspace.program_scope.length ? "Programas asignados por Administración" : "Sin programas asignados"}</p>
+    </Section></SidePanel>}>
+    <Section marker="1" title="Programas visibles"><DataTable caption="Programas visibles" headings={["Programa", "Código"]}
+      rows={workspace.catalog.programs.map(row => [row.NOMBRE, row.CODIGO])} /></Section>
+    <Section marker="2" title="Convocatorias y requisitos"><button type="button" className="reference-board-primary-action"
+      onClick={() => actions.openOperations("ajustes")}>Gestionar convocatorias y requisitos</button></Section>
+  </Screen>;
   return (
     <Screen
       className="reference-settings-view"

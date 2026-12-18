@@ -1,10 +1,18 @@
 import { useState } from 'react';
 import { ArrowRight, Download, FileBarChart2, FileText, MessageCircle, Plus, UserRound, Users } from 'lucide-react';
 import { Screen, Section, SidePanel, DataTable, Status, Toggle } from '../../components/board/BoardPrimitives.jsx';
+import { apiBaseUrl } from "../../services/apiClient.js";
+import { riskLabel, riskTone } from "../tutor/TutorApplicantsPage.jsx";
 
-export function ApplicantsReferencePage({ filters, actions }) {
+export function ApplicantsReferencePage({ filters, actions, workspace, onOpenCase }) {
   const [selected, setSelected] = useState("Ana Paredes");
-  const rows = [
+  const [tutor, setTutor] = useState("");
+  const rows = workspace ? workspace.enrollments.map(row => {
+    const risk = row.RIESGO_CALCULADO ?? row.NIVEL_RIESGO;
+    return [row.NOMBRE_POSTULANTE.split(" ").map(part => part[0]).slice(0, 2).join(""), row.NOMBRE_POSTULANTE,
+      row.NOMBRE_PROGRAMA, row.FECHA_INSCRIPCION.slice(0, 10), `${row.PORCENTAJE_AVANCE}%`, row.NOMBRE_TUTOR ?? "Sin asignar",
+      [riskLabel[risk], riskTone[risk]], row.ID_INSCRIPCION, row.ID_POSTULANTE, row.DIAS_RESTANTES, row.ACTIVIDADES_PENDIENTES];
+  }) : [
     [
       "AP",
       "Ana Paredes",
@@ -51,7 +59,11 @@ export function ApplicantsReferencePage({ filters, actions }) {
       ["Bajo", "low"],
     ],
   ];
-  const rowSelected = rows.find((row) => row[1] === selected) || rows[0];
+  const visibleRows = workspace ? rows.filter(row =>
+    (filters.filterRisk === "Todos los riesgos" || row[6][0] === filters.filterRisk) &&
+    (filters.filterProgram === "Todos los programas" || row[2] === filters.filterProgram) &&
+    (!tutor || row[5] === tutor) && row.slice(1, 6).join(" ").toLowerCase().includes(filters.searchTerm.toLowerCase())) : rows;
+  const rowSelected = visibleRows.find(row => (row[7] ?? row[1]) === selected) ?? visibleRows[0];
   return (
     <Screen
       title="Postulantes"
@@ -59,14 +71,14 @@ export function ApplicantsReferencePage({ filters, actions }) {
       aside={
         <SidePanel
           title="Ficha rápida"
-          subtitle={`${rowSelected[1]} · ${rowSelected[2]}`}
+          subtitle={rowSelected ? `${rowSelected[1]} · ${rowSelected[2]}` : "Sin resultados"}
         >
+          {rowSelected && <>
           <Section marker="A" title="Estado">
             <Status tone={rowSelected[6][1]}>{rowSelected[6][0]}</Status>
             <p className="reference-board-note">
               Avance {rowSelected[4]} · quedan{" "}
-              {rowSelected[3] === "02 oct" ? "3" : "5"} días · 2 documentos
-              pendientes
+              {rowSelected[9] ?? (rowSelected[3] === "02 oct" ? "3" : "5")} días · {rowSelected[10] ?? 2} actividades pendientes
             </p>
             <progress
               className="reference-board-progress"
@@ -76,6 +88,11 @@ export function ApplicantsReferencePage({ filters, actions }) {
           </Section>
           <Section marker="B" title="Acciones">
             <div className="reference-board-actions">
+              {workspace ? <>
+                <button type="button" onClick={() => actions.openOperations("postulantes")}>Asignar tutor o revisar evidencias</button>
+                <a href={`${apiBaseUrl.replace(/\/$/, "")}/admissions/applicants/${rowSelected[8]}/report.pdf`}>Reporte individual (PDF)</a>
+                <button type="button" onClick={() => onOpenCase(rowSelected[7])}>Ver historial completo</button>
+              </> : <>
               <button
                 type="button"
                 onClick={() =>
@@ -120,12 +137,14 @@ export function ApplicantsReferencePage({ filters, actions }) {
               >
                 Ver historial completo
               </button>
+              </>}
             </div>
           </Section>
+          </>}
         </SidePanel>
       }
     >
-      <Section marker="1" title="Filtros" hint="412 resultados">
+      <Section marker="1" title="Filtros" hint={workspace ? `${visibleRows.length} resultados` : "412 resultados"}>
         <div className="reference-filter-chips">
           {[
             ["Todos", "Todos los riesgos"],
@@ -151,19 +170,21 @@ export function ApplicantsReferencePage({ filters, actions }) {
               onChange={(event) => filters.setFilterProgram(event.target.value)}
             >
               <option>Todos los programas</option>
+              {workspace ? workspace.catalog.programs.map(program => <option key={program.ID_PROGRAMA}>{program.NOMBRE}</option>) : <>
               <option>MBA</option>
               <option>Ingeniería de Software</option>
               <option>Educación</option>
-              <option>Finanzas</option>
+              <option>Finanzas</option></>}
             </select>
           </label>
           <label>
             Tutor
-            <select defaultValue="Todos">
-              <option>Todos</option>
+            <select value={tutor} onChange={event => setTutor(event.target.value)}>
+              <option value="">Todos</option>
+              {workspace ? [...new Set(rows.map(row => row[5]))].map(name => <option key={name}>{name}</option>) : <>
               <option>M. Torres</option>
               <option>C. Vega</option>
-              <option>R. León</option>
+              <option>R. León</option></>}
             </select>
           </label>
         </div>
@@ -184,12 +205,12 @@ export function ApplicantsReferencePage({ filters, actions }) {
             "Tutor",
             "Riesgo",
           ]}
-          rows={rows.map((row) => [
+          rows={visibleRows.map((row) => [
             <button
-              key={row[1]}
+              key={row[7] ?? row[1]}
               className="reference-row-person"
               type="button"
-              onClick={() => setSelected(row[1])}
+              onClick={() => setSelected(row[7] ?? row[1])}
             >
               <span>{row[0]}</span>
               {row[1]}
