@@ -37,9 +37,9 @@ solo para cuentas no vinculadas o cuando se desactiva el modo.
 
 | Rol | Acciones |
 |---|---|
-| Administración | Cuentas y su acceso nativo, parámetros, catálogo, expedientes, alertas, matriz CSV y auditoría de operaciones de admisiones. |
-| Coordinación | Programas, convocatorias, requisitos, cursos, evaluaciones, revisión de documentos y evidencias, asignación individual de tutor, alertas, cierre de inscripción y reporte CSV. |
-| Tutoría | Revisa evidencias y registra contactos/acciones de sus propias inscripciones asignadas. No accede a documentos personales ni al curso completo por ser tutor. |
+| Administración | Cuentas y su acceso nativo, parámetros, catálogo, expedientes, alertas, reportes globales y auditoría de operaciones de Admisiones. |
+| Coordinación | Programas, convocatorias, requisitos, cursos, evaluaciones, revisión de documentos y evidencias, asignación individual de tutor, alertas, indicadores y reportes dentro de su alcance. |
+| Tutoría | Consulta sus casos, actividades, plazos y semáforo. Revisa evidencias, registra contactos y descarga informes de sus asignaciones. |
 | Postulante | Expediente propio, catálogos abiertos, inscripción, carga de documentos/evidencias PDF, revisión, avance, estado y avisos. NORA lee su tutor, plazos, avisos y estado de inscripción desde la base nativa. |
 
 Configura `DOCUMENTOS_OBLIGATORIOS` como lista de tipos separados por comas
@@ -65,7 +65,7 @@ El trabajador unificado `python -m app.email_worker` procesa el correo académic
 y, con `ACADEMIC_EMAIL_NATIVE_ENABLED=true`, el de admisiones. Se recomienda
 primero configurar solo destinatarios de prueba. También se puede ejecutar
 `python -m app.admissions_notices --queue-deadlines` para encolar recordatorios
-del curso a 15, 10, 5, 3 y 1 días y simular el envío. La opción `--send` usa la
+de curso y actividad a 15, 10, 5, 3 y 1 días y simular el envío. La opción `--send` usa la
 configuración SMTP explícita de la [guía de notificaciones](../NOTIFICACIONES.md).
 El correo de admisiones incluye un texto genérico; el resultado incierto no se
 reintenta automáticamente. No programes dos trabajadores para la misma cola.
@@ -77,8 +77,7 @@ El módulo no concede permisos a usuarios sin vínculo, ni deja usar rutas
 académicas antiguas a una cuenta reasignada a Admisiones. Aún hacen falta
 probar el DDL y las operaciones en **SQL Server**, acordar políticas operativas
 de documentos e identidad y validar SMTP/Meta con números de prueba antes
-de habilitar el sistema real. La matriz y los seguimientos se exportan a CSV y
-el informe individual se exporta a PDF. Las pruebas automatizadas usan una
+de habilitar el sistema real. Las pruebas automatizadas usan una
 adaptación del DDL a SQLite.
 # Alcance, aula y reportes
 
@@ -97,8 +96,9 @@ adaptación del DDL a SQLite.
   asociada se guardan en los campos existentes de `SEGUIMIENTOS_TUTOR`.
 - El riesgo calculado usa las fechas de Ecuador y tres parámetros de configuración opcionales:
   `RIESGO_INACTIVIDAD_DIAS` (7), `RIESGO_AVANCE_MINIMO` (50) y
-  `RIESGO_PLAZO_CERCANO_DIAS` (5). Una actividad vencida o tres señales activas dan riesgo alto.
-  Una o dos señales dan riesgo medio. El riesgo de una alerta manual se conserva por separado.
+  `RIESGO_PLAZO_CERCANO_DIAS` (5). Inactividad prolongada, último contacto sin respuesta
+  o actividad vencida generan riesgo alto. Pendientes, avance bajo o plazo cercano generan
+  riesgo medio si no existe una señal alta. Las inscripciones al día tienen riesgo bajo.
 - Los recordatorios de curso siguen disponibles. También se encolan recordatorios para actividades
   pendientes a 15, 10, 5, 3 y 1 días. El procesamiento usa la inscripción, el destinatario,
   la actividad, el hito y la fecha para reconocer un aviso ya encolado.
@@ -106,8 +106,21 @@ adaptación del DDL a SQLite.
   `ADMISSIONS_SIGNUP_SECRET` y habilita el correo SMTP. El código de verificación vence en
   20 minutos. La cuenta se crea con acceso a Admisiones y el correo de registro completado se
   procesa con el trabajador de Admisiones (`ACADEMIC_EMAIL_NATIVE_ENABLED=true`).
-- **Inscripciones** contiene la matriz CSV y el PDF individual. **Seguimiento** permite filtrar
-  contactos, eventos y estados de envío por inscripción y descargar el detalle CSV.
+- **Panel** calcula indicadores sobre todas las inscripciones visibles. Un postulante aprobado
+  completó todas sus inscripciones vigentes. Los indicadores de puntualidad usan la primera entrega
+  aceptada o en revisión por actividad; las actividades completadas tienen evidencia aprobada.
+- **Seguimiento** reúne los contactos, cambios de estado, evidencias, revisión y resultado del
+  correo en la ficha de la inscripción. Cada evento de la bitácora muestra fecha y responsable.
+- **Reportes** genera el PDF individual con los cursos visibles del postulante y ofrece matriz y
+  trazabilidad en Excel, PDF y CSV. La matriz usa una fila por inscripción. Una descarga admite
+  hasta 10.000 filas. Tutoría solo puede descargar datos de sus inscripciones y contactos autorizados.
+
+## Validación automatizada
+
+Desde `backend/`, ejecuta `python -m pytest -q` con las dependencias de
+`requirements-dev.txt`. El flujo integrado cubre registro verificado, permisos por rol y programa,
+inscripción, evidencia privada, revisión, progreso, acceso al aula, trazabilidad con responsable,
+actualización de indicadores, alertas sin duplicados y archivos PDF y Excel.
 
 ## Datos ficticios de la demostración
 
