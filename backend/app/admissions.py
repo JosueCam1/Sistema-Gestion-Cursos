@@ -2,8 +2,6 @@
 
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-import csv
-from io import StringIO
 import re
 from typing import Literal
 from urllib.parse import quote
@@ -109,7 +107,7 @@ def public_catalog(request: Request):
         return catalog(conn, store.tables)
 
 
-def enrollments(ctx, limit=MAX_ROWS):
+def enrollments(ctx, limit=MAX_ROWS, identifier=None):
     e, c, u = (ctx.tables[k] for k in ("INSCRIPCIONES_CURSO", "CURSOS_PREPARATORIOS", "USUARIOS"))
     calls, programs, followups, activities, evidence = (ctx.tables[k] for k in (
         "CONVOCATORIAS", "PROGRAMAS_MAESTRIA", "SEGUIMIENTOS_TUTOR", "ACTIVIDADES_CURSO", "EVIDENCIAS_ENTREGA",
@@ -133,10 +131,14 @@ def enrollments(ctx, limit=MAX_ROWS):
     pending_deadline = select(func.min(activities.c.FECHA_LIMITE)).where(
         activities.c.ID_CURSO == c.c.ID_CURSO, activity_pending(ctx.tables, activities, e)
     ).correlate(e, c).scalar_subquery()
+    pending_count = select(func.count()).select_from(activities).where(
+        activities.c.ID_CURSO == c.c.ID_CURSO, activity_pending(ctx.tables, activities, e)
+    ).correlate(e, c).scalar_subquery()
     q = (select(e, c.c.NOMBRE.label("NOMBRE_CURSO"),
                 (u.c.NOMBRES + " " + u.c.APELLIDOS).label("NOMBRE_POSTULANTE"),
                 programs.c.NOMBRE.label("NOMBRE_PROGRAMA"), active_tutor.label("NOMBRE_TUTOR"),
                 c.c.FECHA_LIMITE.label("VENCIMIENTO_CURSO"), pending_deadline.label("PLAZO_PENDIENTE"),
+                pending_count.label("ACTIVIDADES_PENDIENTES"),
                 contact.with_only_columns(func.count(), maintain_column_froms=True).scalar_subquery().label("NUM_SEGUIMIENTOS"),
                 latest.with_only_columns(followups.c.FECHA_CONTACTO).scalar_subquery().label("ULTIMO_CONTACTO"),
                 latest.with_only_columns(followups.c.SIN_RESPUESTA).scalar_subquery().label("SIN_RESPUESTA"),
@@ -146,6 +148,8 @@ def enrollments(ctx, limit=MAX_ROWS):
                       .join(programs, programs.c.ID_PROGRAMA == calls.c.ID_PROGRAMA)
                       .join(u, u.c.ID_USUARIO == e.c.ID_POSTULANTE))
          .where(ctx.enrollment_scope(e)))
+    if identifier is not None:
+        q = q.where(e.c.ID_INSCRIPCION == identifier)
     result = rows(ctx.conn, q, e.c.ID_INSCRIPCION, limit=limit)
     today = day_now()
     thresholds = {"RIESGO_INACTIVIDAD_DIAS": 7, "RIESGO_AVANCE_MINIMO": 50, "RIESGO_PLAZO_CERCANO_DIAS": 5}
@@ -159,6 +163,7 @@ def enrollments(ctx, limit=MAX_ROWS):
         deadline = row.pop("VENCIMIENTO_CURSO")
         row["DIAS_RESTANTES"] = (deadline - today).days
         pending = row.pop("PLAZO_PENDIENTE")
+        row["DIAS_PROXIMA_ACTIVIDAD"] = (pending - today).days if pending is not None else None
         contacts = row.pop("ULTIMO_CONTACTO")
         received_at = row.pop("ULTIMA_ENTREGA")
         unanswered = row.pop("SIN_RESPUESTA")
@@ -172,11 +177,13 @@ def enrollments(ctx, limit=MAX_ROWS):
                 "Último contacto sin respuesta": unanswered,
                 "Avance por debajo del mínimo": row["PORCENTAJE_AVANCE"] < thresholds["RIESGO_AVANCE_MINIMO"],
                 "Actividad vencida": pending is not None and pending < today,
+                "Actividades pendientes": row["ACTIVIDADES_PENDIENTES"] > 0,
                 "Plazo próximo": 0 <= (min(pending, deadline) - today).days <= thresholds["RIESGO_PLAZO_CERCANO_DIAS"]
                 if pending else 0 <= row["DIAS_RESTANTES"] <= thresholds["RIESGO_PLAZO_CERCANO_DIAS"],
             }
             reasons = [reason for reason, present in conditions.items() if present]
-            row["RIESGO_CALCULADO"] = "ALTO" if conditions["Actividad vencida"] or len(reasons) >= 3 else (
+            high = any(conditions[key] for key in ("Inactividad", "Último contacto sin respuesta", "Actividad vencida"))
+            row["RIESGO_CALCULADO"] = "ALTO" if high else (
                 "MEDIO" if reasons else "BAJO")
             row["MOTIVOS_RIESGO"] = reasons
     return result
@@ -222,7 +229,10 @@ def workspace(ctx: NativeContext = ctx_dep, portal_db=Depends(db_session)):
         assignment_q = assignment_q.where(x.c.ID_TUTOR == ctx.actor_id)
     qf = followup_query(ctx)
     # Applicants see their current status and evidence, not staff case notes or private trace summaries.
-    history = rows(conn, select(h).where(h.c.ID_INSCRIPCION.in_(scoped)), h.c.ID_EVENTO, reverse=True) if staff else []
+    actor = u.alias("actor_historial")
+    history = rows(conn, select(h, (actor.c.NOMBRES + " " + actor.c.APELLIDOS).label("NOMBRE_ACTOR"))
+                   .outerjoin(actor, actor.c.ID_USUARIO == h.c.ID_ACTOR).where(h.c.ID_INSCRIPCION.in_(scoped)),
+                   h.c.ID_EVENTO, reverse=True) if staff else []
     delivery = t["PORTAL_ENVIO"]
     smtp, simulation = delivery.alias("smtp"), delivery.alias("simulation")
     not_q = (select(n.c.ID_NOTIFICACION, n.c.ID_INSCRIPCION, n.c.TIPO_EVENTO, n.c.ASUNTO,
@@ -264,6 +274,8 @@ def workspace(ctx: NativeContext = ctx_dep, portal_db=Depends(db_session)):
         "history": history,
         "configuration": rows(conn, select(configuration), configuration.c.ID_PARAMETRO) if ctx.role == "ADMIN" else [],
         "audit": rows(conn, q_audit, audit.c.ID_AUDITORIA, reverse=True) if ctx.role == "ADMIN" else [],
+        "report_history": rows(conn, q_audit.where(audit.c.ACCION == "EXPORT", audit.c.ID_USUARIO == ctx.actor_id),
+                               audit.c.ID_AUDITORIA, limit=25, reverse=True) if staff else [],
         "users": rows(conn, user_query, u.c.ID_USUARIO) if ctx.role == "ADMIN" else [],
         "classroom_sections": classroom_sections,
         "followup_details_enabled": "PORTAL_SEGUIMIENTO_DETALLE" in t,
@@ -487,30 +499,11 @@ def csv_safe(value):
     return "'" + text if text.lstrip().startswith(("=", "+", "-", "@")) or text.startswith(("\r", "\t", "\n")) else text
 
 
-@router.get("/export/enrollments")
-def export(ctx: NativeContext = ctx_dep):
-    ctx.require(*MANAGE)
-    report = StringIO()
-    writer = csv.writer(report)
-    keys = ["ID_INSCRIPCION", "NOMBRE_POSTULANTE", "NOMBRE_CURSO", "ESTADO_PROCESO",
-            "PORCENTAJE_AVANCE", "CALIFICACION_ACTUAL", "NIVEL_RIESGO", "NOMBRE_PROGRAMA",
-            "FECHA_INSCRIPCION", "DIAS_RESTANTES", "NOMBRE_TUTOR", "NUM_SEGUIMIENTOS", "RIESGO_CALCULADO"]
-    writer.writerow(keys)
-    data = enrollments(ctx, limit=10001)
-    if len(data) > 10000:
-        raise HTTPException(413, "El reporte supera 10.000 filas.")
-    for row in data:
-        writer.writerow([csv_safe(row.get(key)) for key in keys])
-    # Data exports need explicit user navigation; avoid logging private report data.
-    ctx.log("INSCRIPCIONES_CURSO", "reporte", "EXPORT", {"rows": len(data)})
-    return Response("\ufeff" + report.getvalue(), media_type="text/csv", headers={
-        "Content-Disposition": 'attachment; filename="inscripciones.csv"', "Cache-Control": "private, no-store",
-    })
-
-
 from .admissions_manage import router as manage_router
 from .admissions_reports import followup_query, router as reports_router
+from .admissions_tracking import router as tracking_router
 router.include_router(manage_router)
 router.include_router(classroom_router)
 router.include_router(reports_router)
+router.include_router(tracking_router)
 router.include_router(signup_router)

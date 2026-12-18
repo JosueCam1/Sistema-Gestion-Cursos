@@ -11,6 +11,7 @@ from sqlalchemy import select, true
 from .academic import ASSESSMENTS, published_item
 from .academic_access import academic_roles_for, native_identifier
 from .academic_models import AcademicGrade, AcademicItem, AcademicSubmission
+from .admissions_nora import native_reply
 from .mil22_models import MilCourse, MilEvidence
 from .models import User
 from .whatsapp_models import PilotEnrollment, PilotSection
@@ -208,14 +209,33 @@ def answer(db, store, user_id, question, item_id=None, context_item_id=None, pre
     if not isinstance(question, str) or not 1 <= len(question.strip()) <= MAX_QUESTION:
         return reply("Escribe una pregunta de hasta 750 caracteres sobre tus cursos.")
     user = db.get(User, user_id)
-    if user is None or not user.active or "estudiante" not in academic_roles_for(db, user, store):
-        return reply("Necesitas acceso al aula para consultar sus temas. Para admisiones, usa las opciones de inscripción.")
+    no_classroom = "Necesitas acceso al aula para consultar sus temas. Para admisiones, usa las opciones de inscripción."
+    if user is None or not user.active:
+        return reply(no_classroom)
     if thanks_only(question):
         return reply("¡De nada!")
     tokens = words(question)
     keys = tokens - STOP - TERM_DATE - TERMS_OBLIG - GRADE_WORDS
     if re.search(r"\b(?:contrasena|credenciales|cedulas|emails|telefonos|notas de otro)\b", plain(question)):
         return reply("No comparto contraseñas ni datos privados. Puedo ayudarte con tus tareas y el material publicado.")
+    classroom = "estudiante" in academic_roles_for(db, user, store)
+    if (not classroom or "admisiones" in tokens) and item_id is None and context_item_id is None:
+        choices = (
+            ({"tutor", "tutora"}, "tutor", "cursos"),
+            ({"aviso", "avisos", "notificaciones"}, "avisos", "avisos"),
+            (TERMS_OBLIG | {"actividad", "actividades", "evidencia", "evidencias"}, "pendientes", "tareas"),
+            ({"plazo", "plazos", "vencimiento"}, "plazos", "calendario"),
+            ({"inscripcion", "inscrito", "aprobacion", "avance"}, "estado", "cursos"),
+        )
+        for terms, option, page in choices:
+            if tokens & terms and ("mis" in tokens or "admisiones" in tokens or not classroom):
+                result = native_reply(db, store, user_id, option)
+                if result is not None:
+                    label = {"cursos": "Mis cursos", "tareas": "Evidencias", "calendario": "Plazos", "avisos": "Avisos"}[page]
+                    return {**reply(result, "records"), "action": {"page": page, "label": label}}
+                break
+    if not classroom:
+        return reply(no_classroom)
     if environ.get("NORA_TOOL_MODE", "").strip().lower() == "true":
         from .nora_tools import handle
         result = handle(db, store, user, question, previous_question, item_id)

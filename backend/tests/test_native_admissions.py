@@ -1,11 +1,13 @@
 """End-to-end routes against an isolated SQLite translation of the original T-SQL."""
 from datetime import date, timedelta
+from io import BytesIO
 from pathlib import Path
 import re
 
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
@@ -234,11 +236,16 @@ def test_postulacion_to_review_audit_and_live_nora(native):
     assert client.put(API + f"/review/documents/{document}", json={"status":"APROBADO"}).status_code == 200
     enter(client, "aspirante")
     eid = identifier(client.post(enroll_uri, json={"course_id":course}))
+    case_uri = API + f"/enrollments/{eid}/case"
+    assert client.get(case_uri).status_code == 403
+    assert client.get(API + "/dashboard").status_code == 403
     assert client.get(API + "/workspace").json()["enrollments"][0]["TIENE_TUTOR_ACTIVO"] is False
     assert client.post(enroll_uri, json={"course_id":course}).status_code == 409
     assert [a["ID_ACTIVIDAD"] for a in client.get(API + "/workspace").json()["catalog"]["activities"]] == [activity]
     assert "Trabajo nativo" in client.post(WA, json={"option":"plazos"}).json()["reply"]
     assert "Privado de otro curso" not in client.post(WA, json={"option":"plazos"}).json()["reply"]
+    answer = client.post(WA.replace("/assistant", "/question"), json={"question": "¿Cuáles son mis asignaciones pendientes?"}).json()
+    assert "Trabajo nativo" in answer["reply"] and "Privado de otro curso" not in answer["reply"]
     path = API + f"/me/evidence?filename=trabajo.pdf&kind=PROYECTO&enrollment_id={eid}"
     assert client.post(path + f"&activity_id={other_activity}", headers={"Content-Type":"application/pdf"}, content=pdf).status_code == 404
     evidence = identifier(client.post(path + f"&activity_id={activity}", headers={"Content-Type":"application/pdf"}, content=pdf))
@@ -246,8 +253,15 @@ def test_postulacion_to_review_audit_and_live_nora(native):
 
     enter(client, "otro-tutor")
     assert client.get(API + f"/files/evidence/{evidence}").status_code == 404
+    assert client.get(case_uri).status_code == 404
+    assert client.get(API + "/applicants/24/report.pdf").status_code == 404
     assert client.get(API + "/workspace").json()["evidence"] == []
     enter(client, "coord")
+    summary = client.get(API + "/dashboard")
+    assert summary.status_code == 200, summary.text
+    assert summary.json()["students"] == 1
+    assert summary.json()["activity"]["in_review"] == 1
+    assert summary.json()["activity"]["on_time"] == 1
     assert client.put(API + f"/enrollments/{eid}/status", json={"status":"APROBADO"}).status_code == 409
     tutor = next(row["ID_USUARIO"] for row in client.get(API + "/workspace").json()["tutors"] if row["NOMBRES"] == "tutor")
     assert client.post(API + f"/enrollments/{eid}/tutors", json={"tutor_id": tutor}).status_code in (200, 201)
@@ -257,10 +271,21 @@ def test_postulacion_to_review_audit_and_live_nora(native):
     assert client.get(API + f"/files/evidence/{evidence}").content == pdf
     assert client.get(API + f"/files/documents/{document}").status_code == 403
     assert client.post(API + f"/enrollments/{eid}/followups", json={
-        "channel": "LLAMADA", "result": "Atendido", "action": "Revisar el borrador",
+        "channel": "LLAMADA", "result": "Atendido", "action": "=Revisar el borrador",
         "commitments": "Corregir el índice", "recommendations": "Consultar la guía", "evidence_id": evidence,
     }).status_code == 201
     assert "Corregir el índice" in client.get(API + "/export/followups").text
+    trace = client.get(API + f"/export/followups?format=xlsx&enrollment_id={eid}")
+    assert trace.status_code == 200, trace.text[:200]
+    sheet = load_workbook(BytesIO(trace.content)).active
+    assert sheet["G2"].value == "=Revisar el borrador" and sheet["G2"].data_type == "s"
+    assert client.get(API + "/export/followups?format=pdf").content.startswith(b"%PDF-")
+    case = client.get(case_uri).json()
+    assert case["followups"][0]["COMPROMISOS"] == "Corregir el índice"
+    assert case["followups"][0]["RESPONSABLE"] == "tutor Ficticio"
+    assert case["enrollment"]["RIESGO_CALCULADO"] == "ALTO"
+    assert case["activities"][0]["ESTADO_EVIDENCIA"] == "PENDIENTE"
+    assert "URL_ARCHIVO" not in case["evidence"][0]
     assert client.put(API + f"/review/evidence/{evidence}", json={"status":"APROBADA","grade":92}).status_code == 200
     enter(client, "coord")
     assert client.put(API + f"/enrollments/{eid}/status", json={"status":"APROBADO"}).status_code == 200
@@ -284,6 +309,8 @@ def test_postulacion_to_review_audit_and_live_nora(native):
     filtered = client.get(API + "/workspace").json()
     assert filtered["enrollments"] == filtered["evidence"] == filtered["documents"] == []
     assert filtered["catalog"]["programs"] == []
+    assert client.get(API + "/dashboard").json()["students"] == 0
+    assert client.get(case_uri).status_code == 404
     assert client.get(API + f"/files/evidence/{evidence}").status_code == 404
     assert client.put(API + f"/manage/catalog/programs/{p}", json={"NOMBRE": "Fuera de alcance"}).status_code == 403
     enter(client, "admin")
@@ -296,6 +323,11 @@ def test_postulacion_to_review_audit_and_live_nora(native):
     report = client.get(API + "/export/enrollments")
     assert report.status_code == 200 and "APROBADO" in report.text
     assert "NOMBRE_PROGRAMA" in report.text and "NUM_SEGUIMIENTOS" in report.text
+    matrix = client.get(API + "/export/enrollments?format=xlsx")
+    assert matrix.status_code == 200, matrix.text[:200]
+    assert load_workbook(BytesIO(matrix.content)).active["B2"].value == "aspirante Ficticio"
+    assert client.get(API + "/export/enrollments?format=pdf").content.startswith(b"%PDF-")
+    assert client.get(API + "/applicants/24/report.pdf").content.startswith(b"%PDF-")
     assert client.get(API + f"/enrollments/{eid}/report.pdf").content.startswith(b"%PDF-")
     enter(client, "admin")
     work = client.get(API + "/workspace").json()
@@ -309,6 +341,10 @@ def test_postulacion_to_review_audit_and_live_nora(native):
     native_store = client.app.state.admissions
     assert process(native_store, set())["SIMULADO"] == len(work["notices"])
     assert process(native_store, set()) == {}
+    timeline = client.get(case_uri).json()["timeline"]
+    assert any(item["kind"] == "CORREO" and item["result"] == "SIMULADO" for item in timeline)
+    assert any(item["actor"] == "tutor Ficticio" and item["action"] == "Revisión de evidencia" and
+               item["result"] == "APROBADA" for item in timeline)
     sent = []
     def fake_send(email, subject, body):
         sent.append(email)
